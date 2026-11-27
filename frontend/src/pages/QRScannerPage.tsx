@@ -173,7 +173,7 @@ export function QRScannerPage() {
             <Input
               value={manualCode}
               onChange={(e) => setManualCode(e.target.value)}
-              placeholder="e.g. CMRL-IT-SW-0002"
+              placeholder="e.g. CMRL-LAPTOP-001"
               className="font-mono"
             />
             <Button type="submit" disabled={lookupLoading}>

@@ -180,7 +180,7 @@ export function AppLayout() {
             </span>
           </div>
           <p className="mt-2 px-1 text-[10px] leading-tight text-slate-400">
-            Internal Enterprise Prototype • Fictional Demo Data
+            Chennai Metro Rail Limited • IT Infrastructure
           </p>
         </div>
       </aside>
@@ -204,7 +204,7 @@ export function AppLayout() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search Asset ID (e.g. CMRL-IT-LAP-0001), serial, ticket, HQ zone..."
+                placeholder="Search Asset ID (e.g. CMRL-LAPTOP-001), serial, employee, zone..."
                 className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0066B3] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
               {searchResults && (

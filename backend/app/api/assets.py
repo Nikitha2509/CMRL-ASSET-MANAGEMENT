@@ -106,6 +106,8 @@ def list_assets(
                 Asset.manufacturer.ilike(term),
                 Asset.model.ilike(term),
                 Asset.assigned_to_name.ilike(term),
+                Asset.description.ilike(term),
+                Asset.remarks.ilike(term),
             )
         )
     if category_id:
@@ -162,7 +164,18 @@ def export_assets(
     ).filter(Asset.is_archived.is_(False))
     if search:
         term = f"%{search.strip()}%"
-        query = query.filter(or_(Asset.asset_id.ilike(term), Asset.name.ilike(term), Asset.serial_number.ilike(term)))
+        query = query.filter(
+            or_(
+                Asset.asset_id.ilike(term),
+                Asset.name.ilike(term),
+                Asset.serial_number.ilike(term),
+                Asset.manufacturer.ilike(term),
+                Asset.model.ilike(term),
+                Asset.assigned_to_name.ilike(term),
+                Asset.description.ilike(term),
+                Asset.remarks.ilike(term),
+            )
+        )
     if category_id:
         query = query.filter(Asset.category_id == category_id)
     if location_id:

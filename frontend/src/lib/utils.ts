@@ -34,7 +34,7 @@ export function formatCurrencyINR(value?: string | number | null): string {
 
 export function extractAssetIdFromScan(raw: string): string {
   const trimmed = raw.trim();
-  const match = trimmed.match(/CMRL-IT-[A-Z0-9]+-\d+/i);
+  const match = trimmed.match(/(?:CMRL-IT-[A-Z0-9]+-\d+|CMRL-LAPTOP-\d+)/i);
   if (match) return match[0].toUpperCase();
   if (trimmed.includes("/assets/")) {
     const part = trimmed.split("/assets/").pop()?.split(/[?#]/)[0];

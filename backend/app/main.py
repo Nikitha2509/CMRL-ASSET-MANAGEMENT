@@ -42,7 +42,7 @@ async def lifespan(_app: FastAPI):
 app = FastAPI(
     title=settings.APP_NAME,
     version="1.0.0",
-    description="Chennai Metro Rail Limited (CMRL) IT Asset Management & Monitoring Prototype",
+    description="Chennai Metro Rail Limited (CMRL) IT Asset Management & Monitoring System",
     lifespan=lifespan,
 )
 

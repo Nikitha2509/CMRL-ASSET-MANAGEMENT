@@ -3,10 +3,12 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.ws import ws_manager
 from app.models.asset import AuditLog
 from app.models.core import SystemSetting, User
 from app.schemas.master import SettingOut, SettingsBulkUpdate
 from app.services.lifecycle import log_audit
+from app.services.seed import purge_operational_demo_records
 
 router = APIRouter(prefix="/api/settings", tags=["Settings & Audit"])
 
@@ -68,3 +70,27 @@ def list_audit_logs(
         }
         for l in logs
     ]
+
+
+@router.post("/purge-demo-data")
+def purge_demo_data_endpoint(
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN")),
+):
+    counts = purge_operational_demo_records(db)
+    log_audit(
+        db,
+        user=current_user,
+        action="DEMO_DATA_PURGED",
+        entity_type="SYSTEM",
+        entity_id="ALL",
+        summary="Purged all demo assets, tickets, and transactions for official CMRL production use.",
+        details={"purged_counts": counts},
+    )
+    db.commit()
+    ws_manager.broadcast_sync("DATA_RESET", {"message": "Demo data purged"})
+    return {
+        "status": "success",
+        "message": "Demo operational records successfully purged. System reset to clean official CMRL production state.",
+        "purged_counts": counts,
+    }

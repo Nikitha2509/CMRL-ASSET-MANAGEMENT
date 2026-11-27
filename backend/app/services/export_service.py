@@ -90,7 +90,7 @@ def export_pdf_bytes(title: str, headers: list[str], rows: list[list[Any]]) -> b
     elements.append(Paragraph(f"<b>CMRL Head Office (Nandanam) ITAM — {title}</b>", styles["Title"]))
     elements.append(
         Paragraph(
-            f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | Records: {len(rows)} | Internal Prototype Report",
+            f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M UTC')} | Records: {len(rows)} | Official CMRL ITAM Report",
             styles["Normal"],
         )
     )

@@ -12,11 +12,12 @@ def main() -> None:
     Base.metadata.create_all(bind=engine)
     db = SessionLocal()
     try:
-        seeded = seed_demo_data(db)
+        force = "--force" in sys.argv or "-f" in sys.argv
+        seeded = seed_demo_data(db, force=force)
         if seeded:
-            print("Successfully seeded CMRL ITAM demo data.")
+            print("Successfully seeded CMRL ITAM data.")
         else:
-            print("Database already contains users/data; skipping seed.")
+            print("Database already contains data; pass --force to re-seed.")
     finally:
         db.close()
 

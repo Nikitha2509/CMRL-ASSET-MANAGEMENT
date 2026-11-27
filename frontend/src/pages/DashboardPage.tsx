@@ -133,7 +133,11 @@ export function DashboardPage() {
                 {[...data.ticker, ...data.ticker].map((item, idx) => (
                   <Link
                     key={`${item.id}-${idx}`}
-                    to={item.asset_id.startsWith("CMRL-IT-") ? `/assets/${item.asset_id}` : "/maintenance"}
+                    to={
+                      item.asset_id.startsWith("CMRL-IT-") || item.asset_id.startsWith("CMRL-LAPTOP-")
+                        ? `/assets/${item.asset_id}`
+                        : "/maintenance"
+                    }
                     className="inline-flex shrink-0 items-center gap-2 text-slate-200 hover:text-sky-300"
                   >
                     <span

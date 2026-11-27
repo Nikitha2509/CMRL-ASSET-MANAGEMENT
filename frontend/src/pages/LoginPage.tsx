@@ -77,7 +77,7 @@ export function LoginPage() {
         </div>
 
         <p className="relative z-10 text-xs text-slate-400">
-          Internal Enterprise Prototype • Fictional Demo Data • Not connected to live operational railway signalling.
+          Official CMRL IT Asset Management &amp; Monitoring System • Chennai Metro Rail Limited
         </p>
       </div>
 
@@ -143,7 +143,7 @@ export function LoginPage() {
           </form>
 
           <p className="mt-6 text-center text-xs text-slate-400">
-            Protected by JWT Session &amp; Role-Based Access Control. Refer to local setup documentation for demo role accounts.
+            Protected by JWT Session &amp; Role-Based Access Control. Authorized CMRL personnel only. All access is audited.
           </p>
         </div>
       </div>

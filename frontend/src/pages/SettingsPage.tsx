@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
-import { BellRing, CheckCircle2, Database, RefreshCw, Save, ShieldAlert } from "lucide-react";
+import { BellRing, CheckCircle2, Database, RefreshCw, Save, ShieldCheck, Trash2 } from "lucide-react";
 import { api, getApiErrorMessage } from "@/api/client";
-import { Button, Card, Input, PageHeader } from "@/components/ui";
+import { Button, Card, Input, Modal, PageHeader } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
 import { useLive } from "@/context/LiveContext";
 import { formatDateTime } from "@/lib/utils";
@@ -26,6 +26,10 @@ export function SettingsPage() {
   const [settings, setSettings] = useState<SystemSetting[]>([]);
   const [formValues, setFormValues] = useState<Record<string, string>>({});
   const [auditLogs, setAuditLogs] = useState<AuditEntry[]>([]);
+  const [purgeModalOpen, setPurgeModalOpen] = useState(false);
+  const [purging, setPurging] = useState(false);
+  const [purgeSuccess, setPurgeSuccess] = useState("");
+  const [purgeErr, setPurgeErr] = useState("");
   const [dbHealth, setDbHealth] = useState<{ status: string; database: string } | null>(null);
   const [savedMsg, setSavedMsg] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
@@ -116,7 +120,7 @@ export function SettingsPage() {
 
         <Card className="space-y-4 p-5">
           <h3 className="flex items-center gap-2 text-sm font-bold uppercase tracking-wider text-slate-500">
-            <Database className="h-4 w-4 text-[#0066B3]" /> System Telemetry &amp; Prototype Notice
+            <Database className="h-4 w-4 text-[#0066B3]" /> System Telemetry &amp; Environment
           </h3>
           <div className="rounded-lg bg-slate-50 p-3 text-xs dark:bg-slate-950">
             <p className="flex justify-between">
@@ -127,15 +131,46 @@ export function SettingsPage() {
               <span className="text-slate-500">Database Engine:</span>
               <span className="font-mono font-bold uppercase text-[#0066B3]">{dbHealth?.database || "—"}</span>
             </p>
+            <p className="mt-1.5 flex justify-between">
+              <span className="text-slate-500">Environment:</span>
+              <span className="font-semibold text-emerald-600">Production Ready</span>
+            </p>
           </div>
-          <div className="rounded-lg border border-amber-200 bg-amber-50/70 p-3 text-xs text-amber-900 dark:border-amber-900 dark:bg-amber-950/30 dark:text-amber-200">
+          <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3 text-xs text-emerald-900 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
             <p className="flex items-center gap-1.5 font-bold">
-              <ShieldAlert className="h-4 w-4" /> Enterprise Prototype Scope
+              <ShieldCheck className="h-4 w-4 text-emerald-600" /> CMRL Production Environment
             </p>
             <p className="mt-1 leading-relaxed">
-              This CMRL ITAM application is an internal enterprise prototype with fictional demo data. External email/SMS relays are configurable and disabled in local mode; in-app notifications &amp; WebSocket telemetry remain active.
+              Connected to official CMRL Nandanam Head Office IT infrastructure. Real-time telemetry, QR generation, fault ticketing, and location transfers are active.
             </p>
           </div>
+
+          {isAdmin && (
+            <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
+              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Database Administration</h4>
+              <p className="mt-1 text-xs text-slate-500">
+                Purge all fictional demo hardware, tickets, and transactions to leave a pristine clean database ready for official asset entry.
+              </p>
+              {purgeSuccess && (
+                <div className="mt-2 rounded bg-emerald-50 p-2 text-xs font-medium text-emerald-700">
+                  {purgeSuccess}
+                </div>
+              )}
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                className="mt-3 border-red-200 text-red-600 hover:bg-red-50 hover:text-red-700 dark:border-red-900 dark:text-red-400 dark:hover:bg-red-950/40"
+                onClick={() => {
+                  setPurgeErr("");
+                  setPurgeSuccess("");
+                  setPurgeModalOpen(true);
+                }}
+              >
+                <Trash2 className="h-3.5 w-3.5" /> Purge Demo Data for Production
+              </Button>
+            </div>
+          )}
         </Card>
       </div>
 
@@ -177,6 +212,58 @@ export function SettingsPage() {
           </div>
         </Card>
       )}
+
+      <Modal
+        open={purgeModalOpen}
+        onClose={() => !purging && setPurgeModalOpen(false)}
+        title="Purge Demo Data for Production"
+      >
+        <div className="space-y-4">
+          {purgeErr && (
+            <div className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {purgeErr}
+            </div>
+          )}
+          <p className="text-sm text-slate-700 dark:text-slate-300">
+            This will permanently remove all <strong>sample assets, dummy fault tickets, movements, and test transactions</strong> from the database.
+          </p>
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
+            <p className="font-bold">What is preserved:</p>
+            <ul className="mt-1 list-disc pl-4 space-y-0.5 text-slate-600 dark:text-slate-300">
+              <li>All Nandanam Head Office Location Zones (5F, 4F, 3F, 2F, GF, B1)</li>
+              <li>CMRL Departments, Hardware Categories &amp; Vendors</li>
+              <li>Admin user login &amp; Role-based access permissions</li>
+            </ul>
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" disabled={purging} onClick={() => setPurgeModalOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={purging}
+              onClick={async () => {
+                setPurging(true);
+                setPurgeErr("");
+                try {
+                  const res = await api.post<{ message: string }>("/settings/purge-demo-data");
+                  setPurgeSuccess(res.data.message);
+                  setPurgeModalOpen(false);
+                  const logs = await api.get<AuditEntry[]>("/settings/audit-logs");
+                  setAuditLogs(logs.data);
+                } catch (err) {
+                  setPurgeErr(getApiErrorMessage(err, "Failed to purge demo records"));
+                } finally {
+                  setPurging(false);
+                }
+              }}
+            >
+              {purging ? "Purging Records..." : "Confirm Purge"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }

@@ -31,7 +31,7 @@ class Settings(BaseSettings):
     QR_DIR: str = "storage/qrcodes"
     MAX_UPLOAD_SIZE_MB: int = 10
 
-    AUTO_SEED_DEMO: bool = True
+    AUTO_SEED_DEMO: bool = False
     FRONTEND_BASE_URL: str = (
         "https://cmrl-kyfz.onrender.com" if os.getenv("RENDER") else "http://localhost:5173"
     )

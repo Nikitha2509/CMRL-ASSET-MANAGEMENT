@@ -323,7 +323,12 @@ export function AssetDetailPage() {
 
           {a.description && (
             <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-950 dark:text-slate-300">
-              <strong className="text-slate-800 dark:text-slate-200">Description:</strong> {a.description}
+              <strong className="text-slate-800 dark:text-slate-200">Hardware Specifications:</strong> {a.description}
+            </div>
+          )}
+          {a.remarks && (
+            <div className="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-950 dark:text-slate-300">
+              <strong className="text-slate-800 dark:text-slate-200">Remarks &amp; Custodian Info:</strong> {a.remarks}
             </div>
           )}
 

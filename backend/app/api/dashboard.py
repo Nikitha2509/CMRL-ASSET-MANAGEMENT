@@ -310,6 +310,8 @@ def global_search(
                 Asset.serial_number.ilike(term),
                 Asset.model.ilike(term),
                 Asset.assigned_to_name.ilike(term),
+                Asset.description.ilike(term),
+                Asset.remarks.ilike(term),
             ),
         )
         .limit(8)

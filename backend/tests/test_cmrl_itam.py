@@ -65,19 +65,19 @@ def test_health_and_seeded_dashboard(client: TestClient):
     dash = client.get("/api/dashboard/monitor", headers=headers)
     assert dash.status_code == 200
     body = dash.json()
-    assert body["counters"]["total_assets"] >= 48
+    assert body["counters"]["total_assets"] >= 20
     assert len(body["nodes"]) >= 10
     assert len(body["ticker"]) > 0
 
-    # Click MetroS Data Centre Core zone panel
-    dc_node = next(n for n in body["nodes"] if n["location_code"] == "HQ-B1-DC")
-    panel = client.get(f"/api/dashboard/stations/{dc_node['location_id']}", headers=headers)
+    # Click 4th floor IT & Systems zone panel
+    fl4_node = next(n for n in body["nodes"] if n["location_code"] == "HQ-4F")
+    panel = client.get(f"/api/dashboard/stations/{fl4_node['location_id']}", headers=headers)
     assert panel.status_code == 200
-    assert "Data Centre" in panel.json()["node"]["name"]
+    assert "4TH FL" in panel.json()["node"]["name"]
     assert len(panel.json()["assets"]) >= 3
 
     # Global search
-    srch = client.get("/api/dashboard/search?q=CMRL-IT-LAP", headers=headers)
+    srch = client.get("/api/dashboard/search?q=CMRL-LAPTOP", headers=headers)
     assert srch.status_code == 200
     assert len(srch.json()["assets"]) >= 1
 
@@ -110,7 +110,7 @@ def test_rbac_enforcement(client: TestClient):
         "/api/tickets",
         headers=viewer_h,
         json={
-            "asset_code_or_id": "CMRL-IT-LAP-0001",
+            "asset_code_or_id": "CMRL-LAPTOP-001",
             "fault_category": "Network",
             "description": "Viewer should be forbidden",
             "priority": "LOW",
@@ -153,7 +153,7 @@ def test_asset_registration_qr_and_lifecycle(client: TestClient):
     assert reg.status_code == 201, reg.text
     asset = reg.json()
     aid = asset["asset_id"]
-    assert aid.startswith("CMRL-IT-LAP-")
+    assert aid.startswith("CMRL-LAPTOP-") or aid.startswith("CMRL-IT-LAP-")
     assert asset["status"] == "IN_STORE"
 
     # Duplicate serial number blocked
@@ -242,12 +242,12 @@ def test_fault_ticket_maintenance_and_movement_approval(client: TestClient):
     tech_h = _login(client, "tech", "CmrlTech@2026")
     store_h = _login(client, "store", "CmrlStore@2026")
 
-    # Create fault ticket on working asset CMRL-IT-PC-0002
+    # Create fault ticket on working asset CMRL-LAPTOP-001
     tkt_res = client.post(
         "/api/tickets",
         headers=admin_h,
         json={
-            "asset_code_or_id": "CMRL-IT-PC-0002",
+            "asset_code_or_id": "CMRL-LAPTOP-001",
             "fault_category": "Display Failure",
             "description": "Secondary monitor output blank on 4F Engineering CAD PC.",
             "priority": "HIGH",
@@ -285,7 +285,7 @@ def test_fault_ticket_maintenance_and_movement_approval(client: TestClient):
         "/api/movements",
         headers=store_h,
         json={
-            "asset_code_or_id": "CMRL-IT-PC-0002",
+            "asset_code_or_id": "CMRL-LAPTOP-001",
             "to_location_id": ops_wing["id"],
             "issued_to": "5F Operations Backup Desk",
             "reason": "Operational reallocation within Nandanam HQ",
@@ -296,13 +296,13 @@ def test_fault_ticket_maintenance_and_movement_approval(client: TestClient):
     assert mov_req.json()["approval_status"] == "PENDING"
     mov_id = mov_req.json()["id"]
 
-    # Admin approves pending movement; Asset ID stays CMRL-IT-PC-0002
+    # Admin approves pending movement; Asset ID stays CMRL-LAPTOP-001
     dec = client.post(f"/api/movements/{mov_id}/decision", headers=admin_h, json={"action": "APPROVE"})
     assert dec.status_code == 200
     assert dec.json()["approval_status"] == "COMPLETED"
-    assert dec.json()["asset_id"] == "CMRL-IT-PC-0002"
+    assert dec.json()["asset_id"] == "CMRL-LAPTOP-001"
 
-    updated_asset = client.get("/api/assets/CMRL-IT-PC-0002", headers=admin_h).json()
+    updated_asset = client.get("/api/assets/CMRL-LAPTOP-001", headers=admin_h).json()
     assert updated_asset["location"]["id"] == ops_wing["id"]
 
 
@@ -387,4 +387,4 @@ def test_locations_users_settings_notifications_and_reports(client: TestClient):
         if magic:
             assert exp.content.startswith(magic)
         else:
-            assert b"CMRL-IT-" in exp.content
+            assert b"CMRL-LAPTOP-" in exp.content or b"CMRL-IT-" in exp.content

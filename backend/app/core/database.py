@@ -15,6 +15,10 @@ def normalize_database_url(db_url: str) -> str:
         return "postgresql+psycopg2://" + url[len("postgres://"):]
     if url.startswith("postgresql://"):
         return "postgresql+psycopg2://" + url[len("postgresql://"):]
+    if url.startswith("sqlite:///./") or url.startswith("sqlite:////."):
+        from app.core.config import BASE_DIR
+        rel_path = url.split("sqlite:///", 1)[1].lstrip("./").lstrip("/")
+        return f"sqlite:///{(BASE_DIR / rel_path).as_posix()}"
     return url
 
 

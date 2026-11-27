@@ -20,6 +20,12 @@ def _extract_max_seq(values: list[str], prefix: str) -> int:
 
 def generate_asset_id(db: Session, category_code: str) -> str:
     clean_code = category_code.strip().upper()
+    if clean_code in {"LAP", "LAPTOP"}:
+        prefix = "CMRL-LAPTOP-"
+        existing = db.scalars(select(Asset.asset_id).where(Asset.asset_id.like(f"{prefix}%"))).all()
+        if existing:
+            next_seq = _extract_max_seq(list(existing), prefix) + 1
+            return f"{prefix}{next_seq:03d}"
     prefix = f"CMRL-IT-{clean_code}-"
     existing = db.scalars(select(Asset.asset_id).where(Asset.asset_id.like(f"{prefix}%"))).all()
     next_seq = _extract_max_seq(list(existing), prefix) + 1
