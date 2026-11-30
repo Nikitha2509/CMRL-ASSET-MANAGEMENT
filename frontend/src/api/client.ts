@@ -66,6 +66,9 @@ export function setAuthToken(token: string | null): void {
 
 export function getApiErrorMessage(err: unknown, fallback = "Operation failed"): string {
   if (axios.isAxiosError(err)) {
+    if (!err.response) {
+      return "Cannot connect to CMRL backend server. Please ensure the backend is running on port 8000.";
+    }
     const detail = err.response?.data?.detail;
     if (typeof detail === "string") return detail;
     if (Array.isArray(detail) && detail[0]?.msg) return detail[0].msg;
