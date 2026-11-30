@@ -1,0 +1,14 @@
+services:
+  - type: web
+    name: cmrl-itam
+    runtime: docker
+    plan: free
+    envVars:
+      - key: DATABASE_URL
+        value: sqlite:///./cmrl_itam.db
+      - key: JWT_SECRET_KEY
+        generateValue: true
+      - key: AUTO_SEED_DEMO
+        value: "true"
+      - key: RENDER
+        value: "true"

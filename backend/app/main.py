@@ -3,8 +3,9 @@ import os
 
 from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
-from sqlalchemy import inspect, text
+from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
 
 from app.api import assets, auth, dashboard, inventory, locations, movements, notifications, reports, settings as settings_api, tickets, users
@@ -28,14 +29,16 @@ async def lifespan(_app: FastAPI):
         alembic_cfg = Config(str(BASE_DIR / "alembic.ini"))
         alembic_cfg.set_main_option("script_location", str(BASE_DIR / "alembic"))
         command.upgrade(alembic_cfg, "head")
-    # Ensure tables exist if running directly without external alembic invocation
+    # Ensure tables exist and database is initialized with official CMRL assets
     Base.metadata.create_all(bind=engine)
-    if settings.AUTO_SEED_DEMO:
-        db = SessionLocal()
-        try:
-            seed_demo_data(db)
-        finally:
-            db.close()
+    db = SessionLocal()
+    try:
+        from app.models.asset import Asset
+        asset_count = db.query(func.count(Asset.id)).scalar() or 0
+        if asset_count == 0 or settings.AUTO_SEED_DEMO:
+            seed_demo_data(db, force=(asset_count == 0))
+    finally:
+        db.close()
     yield
 
 
@@ -126,3 +129,20 @@ async def websocket_live_endpoint(websocket: WebSocket, token: str | None = Quer
         await ws_manager.disconnect(websocket)
     except Exception:
         await ws_manager.disconnect(websocket)
+
+
+# Mount frontend production build if available (must be registered last)
+FRONTEND_DIST = BASE_DIR.parent / "frontend" / "dist"
+if (FRONTEND_DIST / "index.html").exists():
+    if (FRONTEND_DIST / "assets").exists():
+        app.mount("/assets", StaticFiles(directory=str(FRONTEND_DIST / "assets")), name="frontend-assets")
+
+    @app.get("/{full_path:path}", include_in_schema=False)
+    async def serve_frontend(full_path: str):
+        if full_path.startswith(("api", "static", "ws", "docs", "redoc", "openapi.json")):
+            raise HTTPException(status_code=404, detail="Not Found")
+        target_file = FRONTEND_DIST / full_path
+        if target_file.is_file():
+            return FileResponse(target_file)
+        return FileResponse(FRONTEND_DIST / "index.html")
+
