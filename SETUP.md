@@ -89,6 +89,11 @@ cd backend
 .\.venv\Scripts\python.exe -m pytest -v
 ```
 
-## 7. Known Local Environment Notes
+## 7. Enhanced Feature Configuration (`system_settings`)
+- **Warranty Alert Window:** Configure `warranty_alert_days` (default `30`, or `60`, `90`, custom days) and `warranty_warning_tiers` (`30,60,90`) in the **Settings** page. Retired, disposed, lost, and archived assets are excluded from warranty alerts.
+- **Replacement Cost Rules:** Configure `replacement_max_repair_cost_ratio_pct`, `replacement_annual_repair_threshold_pct`, `replacement_max_unplanned_repairs`, `replacement_max_downtime_hours`, `replacement_useful_life_years_default`, `replacement_cost_inflation_pct`, and `high_cost_maintenance_alert_inr` via **Replacement Analysis → Configure Rules** or **Settings**.
+- **Alert Scanning:** Trigger a manual scan anytime via **Settings → Run Alert Scanner** (`POST /api/notifications/scan-alerts`), which deduplicates alerts across warranty expiry/expired, scheduled/overdue inspections, overdue tickets, low spare stock/reorder points, budget thresholds, replacement candidates, and pending lifecycle approvals.
+
+## 8. Known Local Environment Notes
 - **External Email / SMS Notifications:** Configured via `system_settings` (`enable_email_notifications`, `enable_sms_notifications`). Disabled in local prototype mode; all notifications operate via the in-app Notification Centre and live WebSocket broadcasts.
 - **Camera QR Scanning:** Requires HTTPS or `localhost` browser camera permission. Image file upload QR decoding and direct Asset ID lookup are included as built-in fallbacks for desktop workstations without webcams.

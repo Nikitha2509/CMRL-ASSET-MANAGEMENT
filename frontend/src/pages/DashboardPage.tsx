@@ -11,8 +11,10 @@ import {
   Package,
   Plus,
   QrCode,
+  RefreshCcwDot,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Wrench,
 } from "lucide-react";
 import { api } from "@/api/client";
@@ -318,6 +320,45 @@ export function DashboardPage() {
           )}
         </Card>
       </div>
+
+      {/* Warranty, Service & Replacement Executive Strip */}
+      {c && (
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <Link
+            to="/assets"
+            className="flex items-center justify-between rounded-xl border border-emerald-200/80 bg-emerald-50/40 px-4 py-3 text-xs transition-colors hover:border-emerald-400 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+          >
+            <span className="flex items-center gap-2 font-medium text-emerald-800 dark:text-emerald-300">
+              <ShieldCheck className="h-4 w-4" /> Warranty Overview
+            </span>
+            <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+              {c.active_warranty_count ?? 0} active • {c.expiring_warranty_count ?? c.expiring_warranty_30d} exp • {c.expired_warranty_count ?? 0} expired
+            </span>
+          </Link>
+          <Link
+            to="/service-history"
+            className="flex items-center justify-between rounded-xl border border-amber-200/80 bg-amber-50/40 px-4 py-3 text-xs transition-colors hover:border-amber-400 dark:border-amber-900/60 dark:bg-amber-950/20"
+          >
+            <span className="flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300">
+              <Wrench className="h-4 w-4" /> Overdue Inspections / Service
+            </span>
+            <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+              {c.overdue_service_count ?? 0} overdue
+            </span>
+          </Link>
+          <Link
+            to="/replacement"
+            className="flex items-center justify-between rounded-xl border border-rose-200/80 bg-rose-50/40 px-4 py-3 text-xs transition-colors hover:border-rose-400 dark:border-rose-900/60 dark:bg-rose-950/20"
+          >
+            <span className="flex items-center gap-2 font-medium text-rose-800 dark:text-rose-300">
+              <RefreshCcwDot className="h-4 w-4" /> Replacement Candidates
+            </span>
+            <span className="font-mono font-bold text-rose-700 dark:text-rose-300">
+              {c.high_priority_replacements ?? 0} high priority
+            </span>
+          </Link>
+        </div>
+      )}
 
       {/* Click-to-inspect Location Slide-Over Side Panel */}
       <StationSidePanel

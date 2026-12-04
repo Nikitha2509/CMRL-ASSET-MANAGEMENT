@@ -7,10 +7,16 @@ from sqlalchemy.orm import Session, joinedload
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.asset import Asset, AssetCategory
+from app.models.budget import BudgetPlan
 from app.models.core import Location, User
 from app.models.operations import AssetMovement, MaintenanceTicket
+from app.models.service_history import ServiceEvent
+from app.models.spare_parts import SparePart, SpareStockTransaction
 from app.schemas.dashboard import AnalyticsResponse
+from app.services.budget import compute_budget_actuals_and_forecast
 from app.services.export_service import export_csv_bytes, export_excel_bytes, export_pdf_bytes
+from app.services.replacement import analyze_asset_replacement, get_replacement_rules
+from app.services.warranty import compute_warranty_state, get_warranty_alert_days
 
 router = APIRouter(prefix="/api/reports", tags=["Reports & Analytics"])
 
@@ -21,9 +27,19 @@ REPORT_DEFINITIONS = {
     "category_wise": "Category-wise Asset Report",
     "fault_maintenance": "Fault and Maintenance Report",
     "asset_movement": "Asset Movement Report",
-    "warranty_expiry": "Warranty Expiry Report",
-    "spare_inventory": "Spare Inventory Report",
+    "warranty_expiry": "Warranty Expiry & Renewal Report",
+    "spare_inventory": "Spare Store Asset Buffer Report",
     "retired_assets": "Retired Asset Report",
+    "service_history": "Asset Service History Report",
+    "inspection_schedules": "Scheduled & Overdue Inspections Report",
+    "lifecycle_disposal": "Asset Lifecycle & Disposal Report",
+    "spare_parts_inventory": "Spare Parts Stock & Valuation Report",
+    "spare_parts_usage": "Spare Parts Usage & Transactions Report",
+    "maintenance_cost": "Maintenance Cost Breakdown Report",
+    "budget_forecast": "Budget Forecast & Variance Report",
+    "replacement_candidates": "Replacement Candidates & Priority Report",
+    "expenditure_summary": "Purchase, Maintenance & Replacement Expenditure Report",
+    "maintenance_downtime": "Maintenance Downtime Analysis Report",
 }
 
 
@@ -32,6 +48,7 @@ def _build_report_dataset(
     report_type: str,
     location_id: int | None = None,
     category_id: int | None = None,
+    department_id: int | None = None,
     date_from: date | None = None,
     date_to: date | None = None,
 ) -> tuple[str, list[str], list[list[Any]]]:
@@ -40,6 +57,7 @@ def _build_report_dataset(
 
     title = REPORT_DEFINITIONS[report_type]
     today = date.today()
+    alert_days = get_warranty_alert_days(db)
 
     assets_q = db.query(Asset).options(
         joinedload(Asset.category),
@@ -51,11 +69,14 @@ def _build_report_dataset(
         assets_q = assets_q.filter(Asset.location_id == location_id)
     if category_id:
         assets_q = assets_q.filter(Asset.category_id == category_id)
+    if department_id:
+        assets_q = assets_q.filter(Asset.department_id == department_id)
     if date_from:
         assets_q = assets_q.filter(Asset.created_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=timezone.utc))
     if date_to:
         assets_q = assets_q.filter(Asset.created_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=timezone.utc))
     assets = assets_q.order_by(Asset.asset_id.asc()).all()
+    asset_id_set = {a.id for a in assets}
 
     if report_type == "asset_register":
         headers = ["Asset ID", "Name", "Category", "Manufacturer", "Model", "Serial No", "Location", "Assigned To", "Status", "Warranty End"]
@@ -181,15 +202,16 @@ def _build_report_dataset(
         return title, headers, rows
 
     if report_type == "warranty_expiry":
-        headers = ["Asset ID", "Asset Name", "Category", "Location", "Vendor", "Warranty End", "Days Remaining", "Warranty State"]
+        headers = ["Asset ID", "Asset Name", "Category", "Location", "Provider", "Type", "Warranty End", "Days Remaining", "Warranty State"]
         rows = []
         for a in sorted([x for x in assets if x.warranty_end is not None], key=lambda x: x.warranty_end):
-            days_left = (a.warranty_end - today).days
-            state = "EXPIRED" if days_left < 0 else ("EXPIRING_30D" if days_left <= 30 else ("EXPIRING_90D" if days_left <= 90 else "VALID"))
+            state, days_left = compute_warranty_state(a, today=today, alert_days=alert_days)
             rows.append([
                 a.asset_id, a.name, a.category.name if a.category else "",
-                a.location.name if a.location else "", a.vendor.name if a.vendor else "-",
-                a.warranty_end.isoformat(), days_left, state,
+                a.location.name if a.location else "",
+                a.warranty_provider or (a.vendor.name if a.vendor else "-"),
+                a.warranty_type or "-",
+                a.warranty_end.isoformat(), days_left if days_left is not None else "-", state,
             ])
         return title, headers, rows
 
@@ -203,6 +225,211 @@ def _build_report_dataset(
                 a.location.name if a.location else "", a.warranty_end.isoformat() if a.warranty_end else "-",
             ]
             for a in spares
+        ]
+        return title, headers, rows
+
+    if report_type == "service_history":
+        sq = db.query(ServiceEvent).options(
+            joinedload(ServiceEvent.asset).joinedload(Asset.category),
+            joinedload(ServiceEvent.technician),
+            joinedload(ServiceEvent.vendor),
+        ).filter(ServiceEvent.is_archived.is_(False))
+        if date_from:
+            sq = sq.filter(ServiceEvent.event_timestamp >= datetime.combine(date_from, datetime.min.time(), tzinfo=timezone.utc))
+        if date_to:
+            sq = sq.filter(ServiceEvent.event_timestamp <= datetime.combine(date_to, datetime.max.time(), tzinfo=timezone.utc))
+        events = [e for e in sq.order_by(ServiceEvent.event_timestamp.desc()).all() if (not location_id and not category_id and not department_id) or e.asset_id in asset_id_set]
+        headers = ["Service No", "Asset ID", "Asset Name", "Event Type", "Title", "Timestamp", "Technician / Vendor", "Total Cost (INR)", "Downtime (min)", "Result"]
+        rows = [
+            [
+                e.service_number, e.asset.asset_id if e.asset else "", e.asset.name if e.asset else "",
+                e.event_type, e.title, e.event_timestamp.strftime("%Y-%m-%d %H:%M"),
+                (e.technician.full_name if e.technician else None) or e.service_provider or (e.vendor.name if e.vendor else "-"),
+                str(e.total_cost), e.downtime_minutes, e.work_result,
+            ]
+            for e in events
+        ]
+        return title, headers, rows
+
+    if report_type == "inspection_schedules":
+        events = db.query(ServiceEvent).options(joinedload(ServiceEvent.asset).joinedload(Asset.location), joinedload(ServiceEvent.technician)).filter(
+            ServiceEvent.is_archived.is_(False), ServiceEvent.next_service_date.is_not(None)
+        ).order_by(ServiceEvent.next_service_date.asc()).all()
+        if location_id or category_id or department_id:
+            events = [e for e in events if e.asset_id in asset_id_set]
+        headers = ["Service No", "Asset ID", "Asset Name", "Location", "Last Event Type", "Next Service Date", "Days Until Due", "Schedule State", "Assigned Tech"]
+        rows = []
+        for e in events:
+            days_until = (e.next_service_date - today).days
+            st = "OVERDUE" if days_until < 0 else ("DUE_SOON" if days_until <= 14 else "SCHEDULED")
+            rows.append([
+                e.service_number, e.asset.asset_id if e.asset else "", e.asset.name if e.asset else "",
+                e.asset.location.name if e.asset and e.asset.location else "",
+                e.event_type, e.next_service_date.isoformat(), days_until, st,
+                e.technician.full_name if e.technician else "-",
+            ])
+        return title, headers, rows
+
+    if report_type == "lifecycle_disposal":
+        headers = ["Asset ID", "Name", "Category", "Lifecycle Stage", "Status", "Location", "Department", "PO Ref", "Retired Date", "Disposal Method", "Disposition Ref"]
+        rows = [
+            [
+                a.asset_id, a.name, a.category.name if a.category else "", a.lifecycle_stage, a.status,
+                a.location.name if a.location else "", a.department.name if a.department else "-",
+                a.purchase_order_ref or "-", a.retirement_date.isoformat() if a.retirement_date else "-",
+                a.disposal_method or "-", a.final_disposition_ref or "-",
+            ]
+            for a in assets
+        ]
+        return title, headers, rows
+
+    if report_type == "spare_parts_inventory":
+        parts = db.query(SparePart).options(joinedload(SparePart.category), joinedload(SparePart.location)).filter(SparePart.is_active.is_(True)).order_by(SparePart.sku.asc()).all()
+        if location_id:
+            parts = [p for p in parts if p.location_id == location_id]
+        headers = ["SKU", "Name", "Category", "Part No", "On Hand", "Reserved", "Available", "Min Stock", "Unit Cost (INR)", "Valuation (INR)"]
+        rows = [
+            [
+                p.sku, p.name, p.category.name if p.category else "", p.part_number,
+                p.quantity_on_hand, p.reserved_quantity, p.available_quantity, p.minimum_stock,
+                str(p.unit_cost), str(round(p.quantity_on_hand * float(p.unit_cost or 0), 2)),
+            ]
+            for p in parts
+        ]
+        return title, headers, rows
+
+    if report_type == "spare_parts_usage":
+        txq = db.query(SpareStockTransaction).options(
+            joinedload(SpareStockTransaction.spare_part),
+            joinedload(SpareStockTransaction.asset),
+            joinedload(SpareStockTransaction.ticket),
+            joinedload(SpareStockTransaction.performer),
+        )
+        if date_from:
+            txq = txq.filter(SpareStockTransaction.created_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=timezone.utc))
+        if date_to:
+            txq = txq.filter(SpareStockTransaction.created_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=timezone.utc))
+        txns = txq.order_by(SpareStockTransaction.created_at.desc()).all()
+        headers = ["Txn No", "SKU", "Part Name", "Type", "Qty", "Total Cost (INR)", "Asset ID", "Ticket", "Actor", "Date"]
+        rows = [
+            [
+                t.transaction_number, t.spare_part.sku if t.spare_part else "", t.spare_part.name if t.spare_part else "",
+                t.transaction_type, t.quantity, str(t.total_cost),
+                t.asset.asset_id if t.asset else "-", t.ticket.ticket_number if t.ticket else "-",
+                t.performer.full_name if t.performer else "System", t.created_at.strftime("%Y-%m-%d %H:%M"),
+            ]
+            for t in txns
+        ]
+        return title, headers, rows
+
+    if report_type == "maintenance_cost":
+        events = db.query(ServiceEvent).options(joinedload(ServiceEvent.asset).joinedload(Asset.category)).filter(ServiceEvent.is_archived.is_(False)).all()
+        if location_id or category_id or department_id:
+            events = [e for e in events if e.asset_id in asset_id_set]
+        by_asset: dict[int, dict[str, Any]] = {}
+        for e in events:
+            if not e.asset:
+                continue
+            row = by_asset.setdefault(e.asset_id, {
+                "asset_id": e.asset.asset_id, "name": e.asset.name,
+                "cat": e.asset.category.name if e.asset.category else "",
+                "count": 0, "labor": 0.0, "parts": 0.0, "total": 0.0,
+            })
+            row["count"] += 1
+            row["labor"] += float(e.labor_cost or 0)
+            row["parts"] += float(e.parts_cost or 0)
+            row["total"] += float(e.total_cost or 0)
+        headers = ["Asset ID", "Asset Name", "Category", "Service Count", "Labor Cost (INR)", "Parts Cost (INR)", "Total Maint Cost (INR)"]
+        rows = [
+            [r["asset_id"], r["name"], r["cat"], r["count"], round(r["labor"], 2), round(r["parts"], 2), round(r["total"], 2)]
+            for r in sorted(by_asset.values(), key=lambda x: -x["total"])
+        ]
+        return title, headers, rows
+
+    if report_type == "budget_forecast":
+        bq = db.query(BudgetPlan).options(joinedload(BudgetPlan.department), joinedload(BudgetPlan.category))
+        if department_id:
+            bq = bq.filter(BudgetPlan.department_id == department_id)
+        if category_id:
+            bq = bq.filter(BudgetPlan.category_id == category_id)
+        plans = bq.order_by(BudgetPlan.fiscal_year.desc()).all()
+        headers = ["Budget Code", "Title", "FY", "Period", "Status", "Department", "Planned (INR)", "Actual (INR)", "Variance (INR)", "Utilization %"]
+        rows = []
+        for p in plans:
+            m = compute_budget_actuals_and_forecast(db, p)
+            rows.append([
+                p.budget_code, p.title, p.fiscal_year, f"{p.period_type}{f' Q{p.quarter}' if p.quarter else ''}",
+                p.status, p.department.name if p.department else "All",
+                m["total_planned"], m["total_actual"], m["variance"], f"{m['utilization_pct']}%",
+            ])
+        return title, headers, rows
+
+    if report_type == "replacement_candidates":
+        rules = get_replacement_rules(db)
+        all_events = db.query(ServiceEvent).filter(ServiceEvent.is_archived.is_(False)).all()
+        ev_map: dict[int, list[ServiceEvent]] = {}
+        for e in all_events:
+            ev_map.setdefault(e.asset_id, []).append(e)
+        analyses = [
+            analyze_asset_replacement(a, ev_map.get(a.id, []), rules, alert_days, today=today)
+            for a in assets if a.status != "RETIRED"
+        ]
+        analyses.sort(key=lambda r: (-r["priority_score"], -r["repair_vs_replacement_ratio_pct"]))
+        headers = ["Asset ID", "Name", "Category", "Purchase (INR)", "Repl. Cost (INR)", "Maint (INR)", "Ratio %", "Rem Life (y)", "Priority", "Recommendation"]
+        rows = [
+            [
+                r["asset_id"], r["name"], r["category_name"], r["purchase_cost"],
+                r["current_replacement_cost"], r["accumulated_maintenance_cost"],
+                f"{r['repair_vs_replacement_ratio_pct']}%", r["remaining_useful_life_years"],
+                r["priority"], r["recommendation"],
+            ]
+            for r in analyses
+        ]
+        return title, headers, rows
+
+    if report_type == "expenditure_summary":
+        all_events = db.query(ServiceEvent).filter(ServiceEvent.is_archived.is_(False)).all()
+        ev_map: dict[int, float] = {}
+        for e in all_events:
+            ev_map[e.asset_id] = ev_map.get(e.asset_id, 0.0) + float(e.total_cost or 0)
+        by_cat: dict[str, dict[str, Any]] = {}
+        for a in assets:
+            cname = a.category.name if a.category else "Other"
+            row = by_cat.setdefault(cname, {"count": 0, "purchase": 0.0, "maintenance": 0.0, "replacement": 0.0})
+            row["count"] += 1
+            row["purchase"] += float(a.purchase_cost or 0)
+            row["maintenance"] += ev_map.get(a.id, 0.0)
+            if a.replaced_by_asset_id or a.lifecycle_stage in {"RETIRED", "DISPOSED"}:
+                row["replacement"] += float(a.replacement_cost_override or a.purchase_cost or 0)
+        headers = ["Category", "Asset Count", "Purchase Spend (INR)", "Maintenance Spend (INR)", "Replacement / Retired Value (INR)", "Combined TCO (INR)"]
+        rows = [
+            [
+                cname, r["count"], round(r["purchase"], 2), round(r["maintenance"], 2),
+                round(r["replacement"], 2), round(r["purchase"] + r["maintenance"], 2),
+            ]
+            for cname, r in sorted(by_cat.items())
+        ]
+        return title, headers, rows
+
+    if report_type == "maintenance_downtime":
+        events = db.query(ServiceEvent).options(joinedload(ServiceEvent.asset).joinedload(Asset.category)).filter(ServiceEvent.is_archived.is_(False)).all()
+        if location_id or category_id or department_id:
+            events = [e for e in events if e.asset_id in asset_id_set]
+        by_asset: dict[int, dict[str, Any]] = {}
+        for e in events:
+            if not e.asset:
+                continue
+            row = by_asset.setdefault(e.asset_id, {
+                "asset_id": e.asset.asset_id, "name": e.asset.name,
+                "cat": e.asset.category.name if e.asset.category else "",
+                "events": 0, "mins": 0,
+            })
+            row["events"] += 1
+            row["mins"] += int(e.downtime_minutes or 0)
+        headers = ["Asset ID", "Asset Name", "Category", "Service Events", "Total Downtime (min)", "Total Downtime (hrs)"]
+        rows = [
+            [r["asset_id"], r["name"], r["cat"], r["events"], r["mins"], round(r["mins"] / 60.0, 2)]
+            for r in sorted(by_asset.values(), key=lambda x: -x["mins"])
         ]
         return title, headers, rows
 
@@ -334,12 +561,13 @@ def preview_report(
     report_type: str = Query(...),
     location_id: int | None = Query(default=None),
     category_id: int | None = Query(default=None),
+    department_id: int | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    title, headers, rows = _build_report_dataset(db, report_type, location_id, category_id, date_from, date_to)
+    title, headers, rows = _build_report_dataset(db, report_type, location_id, category_id, department_id, date_from, date_to)
     return {"report_type": report_type, "title": title, "headers": headers, "rows": rows, "total_rows": len(rows)}
 
 
@@ -349,12 +577,13 @@ def export_report(
     format: str = Query(default="csv", pattern=r"^(csv|xlsx|pdf)$"),
     location_id: int | None = Query(default=None),
     category_id: int | None = Query(default=None),
+    department_id: int | None = Query(default=None),
     date_from: date | None = Query(default=None),
     date_to: date | None = Query(default=None),
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    title, headers, rows = _build_report_dataset(db, report_type, location_id, category_id, date_from, date_to)
+    title, headers, rows = _build_report_dataset(db, report_type, location_id, category_id, department_id, date_from, date_to)
     slug = report_type.lower()
 
     if format == "xlsx":

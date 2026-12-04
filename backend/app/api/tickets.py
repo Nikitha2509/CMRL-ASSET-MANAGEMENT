@@ -1,4 +1,5 @@
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 from pathlib import Path
 from uuid import uuid4
 
@@ -15,9 +16,12 @@ from app.models.asset import Asset, Attachment
 from app.models.core import Location, User
 from app.models.enums import AssetStatus, TicketPriority, TicketStatus
 from app.models.operations import MaintenanceTicket, MaintenanceUpdate
-from app.schemas.operations import TicketCreate, TicketOut, TicketUpdateAction
+from app.models.spare_parts import SparePart, SparePartReservation
+from app.schemas.operations import TicketCreate, TicketOut, TicketSparePartInput, TicketUpdateAction
 from app.services.id_generator import generate_ticket_number
 from app.services.lifecycle import change_asset_status, create_notification, log_audit
+from app.services.service_history import create_service_event_record
+from app.services.spare_parts import apply_spare_stock_operation, release_or_return_ticket_parts
 
 router = APIRouter(prefix="/api/tickets", tags=["Fault & Maintenance"])
 
@@ -375,16 +379,7 @@ def update_ticket_progress(
             tkt.resolved_at = now
         tkt.closed_at = now
 
-    db.add(
-        MaintenanceUpdate(
-            ticket_id=tkt.id,
-            updated_by=current_user.id,
-            previous_status=prev_status,
-            new_status=tkt.status,
-            repair_notes=payload.repair_notes.strip(),
-            spare_parts_used=payload.spare_parts_used,
-        )
-    )
+    prev_asset_status = tkt.asset.status
 
     # Synchronize asset lifecycle status automatically
     target_asset_status = payload.asset_target_status
@@ -403,7 +398,79 @@ def update_ticket_progress(
             remarks=f"Ticket {tkt.ticket_number} ({tkt.status}): {payload.repair_notes.strip()}",
         )
 
+    # Resolve structured spare parts if provided
+    structured_parts = []
+    spare_text = payload.spare_parts_used
+    if payload.parts_used:
+        labels = []
+        for item in payload.parts_used:
+            sp = db.query(SparePart).filter(SparePart.id == item.spare_part_id).first()
+            if not sp:
+                raise HTTPException(status_code=404, detail=f"Spare part ID {item.spare_part_id} not found")
+            structured_parts.append({
+                "spare_part_id": sp.id,
+                "part_name": sp.name,
+                "part_number": sp.part_number,
+                "quantity": item.quantity,
+                "unit_cost": sp.unit_cost,
+                "deduct_stock": True,
+            })
+            labels.append(f"{sp.name} ({sp.sku}) x{item.quantity}")
+        if not spare_text:
+            spare_text = ", ".join(labels)
+
+    db.add(
+        MaintenanceUpdate(
+            ticket_id=tkt.id,
+            updated_by=current_user.id,
+            previous_status=prev_status,
+            new_status=tkt.status,
+            repair_notes=payload.repair_notes.strip(),
+            spare_parts_used=spare_text,
+        )
+    )
+
+    # Automatically link maintenance ticket update to service history
+    inferred_event_type = payload.event_type or (
+        "COMPONENT_REPLACEMENT" if structured_parts or spare_text else "REPAIR"
+    )
+    inferred_work_result = payload.work_result or (
+        "COMPLETED" if tkt.status in {TicketStatus.RESOLVED.value, TicketStatus.CLOSED.value} else "PARTIAL"
+    )
+    dt_start = tkt.reported_at if tkt.status in {TicketStatus.RESOLVED.value, TicketStatus.CLOSED.value} else None
+    dt_end = now if tkt.status in {TicketStatus.RESOLVED.value, TicketStatus.CLOSED.value} else None
+
+    create_service_event_record(
+        db,
+        asset=tkt.asset,
+        user=current_user,
+        event_type=inferred_event_type,
+        title=f"{tkt.ticket_number}: {tkt.fault_category} ({tkt.status.replace('_', ' ')})",
+        description=payload.repair_notes.strip(),
+        findings=payload.findings,
+        actions_performed=payload.actions_performed or payload.resolution_summary or payload.repair_notes.strip(),
+        next_service_date=payload.next_service_date,
+        work_result=inferred_work_result,
+        ticket_id=tkt.id,
+        technician_id=tkt.assigned_to or current_user.id,
+        labor_cost=payload.labor_cost or Decimal("0.00"),
+        downtime_start=dt_start,
+        downtime_end=dt_end,
+        downtime_minutes=payload.downtime_minutes,
+        status_before=prev_asset_status,
+        status_after=tkt.asset.status,
+        parts_summary=spare_text,
+        parts_used=structured_parts,
+        is_unplanned=True,
+    )
+
     if tkt.status in {TicketStatus.RESOLVED.value, TicketStatus.CLOSED.value}:
+        release_or_return_ticket_parts(
+            db,
+            ticket_id=tkt.id,
+            user=current_user,
+            reason=f"Released unused reservations on ticket {tkt.ticket_number} {tkt.status}",
+        )
         create_notification(
             db,
             title=f"Repair Completed: {tkt.ticket_number}",
@@ -421,7 +488,7 @@ def update_ticket_progress(
             entity_type="ASSET",
             entity_id=tkt.asset.asset_id,
             summary=f"Repair completed | {tkt.location.name}",
-            details={"location": tkt.location.name, "ticket": tkt.ticket_number, "parts": payload.spare_parts_used},
+            details={"location": tkt.location.name, "ticket": tkt.ticket_number, "parts": spare_text},
         )
     else:
         log_audit(
@@ -437,3 +504,98 @@ def update_ticket_progress(
     db.commit()
     ws_manager.broadcast_sync("TICKET_UPDATED", {"ticket_number": tkt.ticket_number, "asset_id": tkt.asset.asset_id, "status": tkt.status})
     return ticket_to_out(_load_ticket(db, tkt.ticket_number))
+
+
+@router.post("/{ticket_ref}/reserve-parts")
+def reserve_parts_for_ticket(
+    ticket_ref: str,
+    parts: list[TicketSparePartInput],
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "TECHNICIAN", "STORE_KEEPER")),
+):
+    tkt = _load_ticket(db, ticket_ref)
+    txns = []
+    for item in parts:
+        sp = db.query(SparePart).filter(SparePart.id == item.spare_part_id).first()
+        if not sp:
+            raise HTTPException(status_code=404, detail=f"Spare part ID {item.spare_part_id} not found")
+        tx = apply_spare_stock_operation(
+            db,
+            part=sp,
+            transaction_type="RESERVE",
+            quantity=item.quantity,
+            user=current_user,
+            ticket_id=tkt.id,
+            asset_id=tkt.asset_id,
+            reference_no=tkt.ticket_number,
+            remarks=item.notes or f"Reserved for repair ticket {tkt.ticket_number}",
+        )
+        txns.append(tx.transaction_number)
+    db.commit()
+    ws_manager.broadcast_sync("SPARE_STOCK_UPDATED", {"ticket_number": tkt.ticket_number})
+    return {"message": f"Reserved {len(txns)} part line(s) for {tkt.ticket_number}", "transactions": txns}
+
+
+@router.post("/{ticket_ref}/return-parts")
+def return_parts_for_ticket(
+    ticket_ref: str,
+    parts: list[TicketSparePartInput] | None = None,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "TECHNICIAN", "STORE_KEEPER")),
+):
+    tkt = _load_ticket(db, ticket_ref)
+    txns = []
+    if parts:
+        for item in parts:
+            sp = db.query(SparePart).filter(SparePart.id == item.spare_part_id).first()
+            if not sp:
+                raise HTTPException(status_code=404, detail=f"Spare part ID {item.spare_part_id} not found")
+            tx = apply_spare_stock_operation(
+                db,
+                part=sp,
+                transaction_type="RETURN",
+                quantity=item.quantity,
+                user=current_user,
+                ticket_id=tkt.id,
+                asset_id=tkt.asset_id,
+                reference_no=tkt.ticket_number,
+                remarks=item.notes or f"Returned from repair ticket {tkt.ticket_number}",
+            )
+            txns.append(tx.transaction_number)
+    else:
+        released = release_or_return_ticket_parts(db, ticket_id=tkt.id, user=current_user, reason=f"Returned/cancelled parts for {tkt.ticket_number}")
+        txns = [t.transaction_number for t in released]
+
+    db.commit()
+    ws_manager.broadcast_sync("SPARE_STOCK_UPDATED", {"ticket_number": tkt.ticket_number})
+    return {"message": f"Processed {len(txns)} return/release transaction(s)", "transactions": txns}
+
+
+@router.get("/{ticket_ref}/reservations")
+def get_ticket_reservations(
+    ticket_ref: str,
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    tkt = _load_ticket(db, ticket_ref)
+    rows = (
+        db.query(SparePartReservation)
+        .options(joinedload(SparePartReservation.spare_part))
+        .filter(SparePartReservation.ticket_id == tkt.id)
+        .order_by(SparePartReservation.created_at.desc())
+        .all()
+    )
+    return [
+        {
+            "id": r.id,
+            "spare_part_id": r.spare_part_id,
+            "sku": r.spare_part.sku if r.spare_part else "",
+            "part_name": r.spare_part.name if r.spare_part else "",
+            "quantity_reserved": r.quantity_reserved,
+            "quantity_issued": r.quantity_issued,
+            "status": r.status,
+            "notes": r.notes,
+            "created_at": r.created_at,
+        }
+        for r in rows
+    ]

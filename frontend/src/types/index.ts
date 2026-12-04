@@ -1,6 +1,34 @@
-export type RoleName = "ADMIN" | "TECHNICIAN" | "STORE_KEEPER" | "VIEWER";
+export type RoleName = "ADMIN" | "TECHNICIAN" | "STORE_KEEPER" | "FINANCE" | "VIEWER";
 
 export type AssetStatus = "WORKING" | "NOT_WORKING" | "IN_STORE" | "UNDER_REPAIR" | "RETIRED";
+
+export type LifecycleStage =
+  | "PLANNED"
+  | "PROCUREMENT_REQUESTED"
+  | "PROCURED"
+  | "RECEIVED"
+  | "IN_STORE"
+  | "ASSIGNED"
+  | "WORKING"
+  | "UNDER_REPAIR"
+  | "RETIRED"
+  | "DISPOSED"
+  | "LOST"
+  | "DAMAGED";
+
+export type WarrantyState = "ACTIVE" | "EXPIRING" | "EXPIRED" | "MISSING" | "RETIRED";
+
+export type ServiceEventType =
+  | "INSPECTION"
+  | "PREVENTIVE_MAINTENANCE"
+  | "REPAIR"
+  | "COMPONENT_REPLACEMENT"
+  | "WARRANTY_CLAIM"
+  | "CLEANING"
+  | "CALIBRATION"
+  | "SOFTWARE_UPDATE"
+  | "DISPOSAL"
+  | "OTHER";
 
 export type MetroLine = "BLUE" | "GREEN" | "INTERCHANGE" | "NONE";
 
@@ -93,12 +121,42 @@ export interface Asset {
   purchase_cost?: string | number | null;
   warranty_start?: string | null;
   warranty_end?: string | null;
+  warranty_provider?: string | null;
+  warranty_type?: string | null;
+  warranty_coverage?: string | null;
+  warranty_contact?: string | null;
+  warranty_claim_number?: string | null;
+  warranty_terms?: string | null;
+  warranty_contract_url?: string | null;
+  warranty_state?: WarrantyState;
+  warranty_days_remaining?: number | null;
   vendor?: Vendor | null;
   location: Location;
   department?: Department | null;
   assigned_to_name?: string | null;
   assigned_to_user_id?: number | null;
   status: AssetStatus;
+  lifecycle_stage?: LifecycleStage;
+  procurement_request_date?: string | null;
+  purchase_order_ref?: string | null;
+  requisition_number?: string | null;
+  expected_delivery_date?: string | null;
+  received_date?: string | null;
+  receiving_inspector?: string | null;
+  commissioning_date?: string | null;
+  deployment_date?: string | null;
+  retirement_date?: string | null;
+  retirement_reason?: string | null;
+  disposal_date?: string | null;
+  disposal_method?: string | null;
+  disposal_vendor?: string | null;
+  disposal_cost_or_recovery?: string | number | null;
+  final_disposition_ref?: string | null;
+  disposal_checklist?: Record<string, boolean>;
+  replaced_by_asset_id?: string | null;
+  useful_life_years?: number | null;
+  replacement_cost_override?: string | number | null;
+  replacement_notes?: string | null;
   description?: string | null;
   remarks?: string | null;
   qr_code_data: string;
@@ -130,13 +188,231 @@ export interface StatusHistoryItem {
 
 export interface AssetJourneyEvent {
   id: string;
-  event_type: "STATUS" | "MOVEMENT" | "TICKET";
+  event_type: "STATUS" | "MOVEMENT" | "TICKET" | "SERVICE";
   title: string;
   subtitle?: string | null;
   timestamp: string;
   actor_name: string;
   status?: string | null;
   remarks?: string | null;
+}
+
+export interface ServiceEventPart {
+  id: number;
+  spare_part_id?: number | null;
+  part_name: string;
+  part_number?: string | null;
+  quantity: number;
+  unit_cost: string | number;
+  total_cost: string | number;
+}
+
+export interface ServiceEvent {
+  id: number;
+  service_number: string;
+  asset_db_id: number;
+  asset_id: string;
+  asset_name: string;
+  asset_category: string;
+  location_name: string;
+  ticket_id?: number | null;
+  ticket_number?: string | null;
+  event_type: ServiceEventType;
+  event_timestamp: string;
+  title: string;
+  description?: string | null;
+  findings?: string | null;
+  actions_performed?: string | null;
+  next_service_date?: string | null;
+  is_next_service_overdue: boolean;
+  work_result: string;
+  technician_id?: number | null;
+  technician_name?: string | null;
+  vendor_id?: number | null;
+  vendor_name?: string | null;
+  service_provider?: string | null;
+  labor_cost: string | number;
+  parts_cost: string | number;
+  total_cost: string | number;
+  downtime_start?: string | null;
+  downtime_end?: string | null;
+  downtime_minutes: number;
+  status_before?: string | null;
+  status_after?: string | null;
+  parts_summary?: string | null;
+  parts_used: ServiceEventPart[];
+  warranty_claim_number?: string | null;
+  is_unplanned: boolean;
+  is_archived: boolean;
+  attachments: { id: number; file_name: string; url: string; mime_type: string; file_size: number; created_at: string }[];
+  created_by_name?: string | null;
+  created_at: string;
+}
+
+export interface LifecycleEvent {
+  id: number;
+  asset_id: number;
+  previous_stage?: string | null;
+  new_stage: string;
+  location_id?: number | null;
+  location_name?: string | null;
+  custodian_name?: string | null;
+  actor_name: string;
+  approved_by_name?: string | null;
+  approval_status: string;
+  reference_number?: string | null;
+  remarks?: string | null;
+  event_at: string;
+}
+
+export interface SpareCategory {
+  id: number;
+  code: string;
+  name: string;
+  description?: string | null;
+  is_active: boolean;
+}
+
+export interface SparePart {
+  id: number;
+  sku: string;
+  barcode?: string | null;
+  name: string;
+  spare_category_id: number;
+  category_code: string;
+  category_name: string;
+  manufacturer: string;
+  part_number: string;
+  unit_of_measure: string;
+  unit_cost: string | number;
+  quantity_on_hand: number;
+  reserved_quantity: number;
+  available_quantity: number;
+  minimum_stock: number;
+  maximum_stock?: number | null;
+  reorder_quantity: number;
+  is_low_stock: boolean;
+  is_reorder_needed: boolean;
+  stock_valuation: string | number;
+  preferred_vendor_id?: number | null;
+  preferred_vendor_name?: string | null;
+  location_id?: number | null;
+  location_name?: string | null;
+  storage_location?: string | null;
+  shelf_bin?: string | null;
+  compatible_categories: string[];
+  compatible_models: string[];
+  is_active: boolean;
+  notes?: string | null;
+  attachments: { id: number; file_name: string; url: string; created_at: string }[];
+}
+
+export interface SpareStockTransaction {
+  id: number;
+  transaction_number: string;
+  spare_part_id: number;
+  sku: string;
+  part_name: string;
+  transaction_type: string;
+  quantity: number;
+  quantity_before: number;
+  quantity_after: number;
+  reserved_before: number;
+  reserved_after: number;
+  unit_cost: string | number;
+  total_cost: string | number;
+  from_location_name?: string | null;
+  to_location_name?: string | null;
+  ticket_number?: string | null;
+  asset_code?: string | null;
+  approval_status: string;
+  performed_by_name: string;
+  approved_by_name?: string | null;
+  reference_no?: string | null;
+  remarks?: string | null;
+  created_at: string;
+}
+
+export interface BudgetPlan {
+  id: number;
+  budget_code: string;
+  title: string;
+  fiscal_year: number;
+  period_type: "ANNUAL" | "QUARTERLY";
+  quarter?: number | null;
+  version: number;
+  status: string;
+  department_id?: number | null;
+  department_name?: string | null;
+  category_id?: number | null;
+  category_name?: string | null;
+  planned_procurement_budget: string | number;
+  maintenance_budget: string | number;
+  replacement_budget: string | number;
+  spare_parts_budget: string | number;
+  warranty_renewal_budget: string | number;
+  inflation_rate_pct: string | number;
+  growth_rate_pct: string | number;
+  approved_budget_total: string | number;
+  notes?: string | null;
+  created_by_name?: string | null;
+  approved_by_name?: string | null;
+  approved_at?: string | null;
+  metrics: {
+    period_start: string;
+    period_end: string;
+    total_planned: number;
+    total_actual: number;
+    total_forecasted_demand: number;
+    variance: number;
+    utilization_pct: number;
+    breakdown: { bucket: string; planned: number; actual: number; forecasted_demand: number; variance: number }[];
+    likely_open_ticket_cost: number;
+    estimated_warranty_renewals: number;
+    forecasted_replacement_demand: number;
+    multi_year_forecast: { fiscal_year: number; procurement: number; maintenance: number; replacement: number; spare_parts: number; warranty_renewal: number; total: number }[];
+  };
+}
+
+export interface ReplacementAnalysisItem {
+  id: number;
+  asset_id: string;
+  name: string;
+  category_id: number;
+  category_code: string;
+  category_name: string;
+  location_name: string;
+  department_name?: string | null;
+  status: string;
+  lifecycle_stage: string;
+  purchase_date?: string | null;
+  purchase_cost: number;
+  has_cost_override: boolean;
+  current_replacement_cost: number;
+  projected_replacement_cost: number;
+  accumulated_maintenance_cost: number;
+  last_year_maintenance_cost: number;
+  annualized_maintenance_cost: number;
+  estimated_future_cost: number;
+  repair_count: number;
+  unplanned_repair_count: number;
+  downtime_hours: number;
+  asset_age_years: number;
+  useful_life_years: number;
+  remaining_useful_life_years: number;
+  warranty_state: WarrantyState;
+  warranty_days_remaining?: number | null;
+  repair_vs_replacement_ratio_pct: number;
+  annual_repair_ratio_pct: number;
+  priority_score: number;
+  priority: "CRITICAL" | "HIGH" | "MEDIUM" | "LOW" | "NONE";
+  recommendation: "REPLACE_NOW" | "PLAN_REPLACEMENT" | "MONITOR" | "RETAIN";
+  confidence: "HIGH" | "MEDIUM" | "LOW";
+  economically_unfavorable: boolean;
+  proposed_replacement_date: string;
+  triggered_rules: { code: string; label: string }[];
+  replacement_notes?: string | null;
+  replaced_by_asset_id?: string | null;
 }
 
 export interface TicketUpdate {
@@ -277,6 +553,14 @@ export interface DashboardCounters {
   overdue_tickets: number;
   expiring_warranty_30d: number;
   low_stock_categories: number;
+  warranty_alert_days?: number;
+  expiring_warranty_count?: number;
+  expired_warranty_count?: number;
+  active_warranty_count?: number;
+  missing_warranty_count?: number;
+  high_priority_replacements?: number;
+  overdue_service_count?: number;
+  low_stock_spare_parts?: number;
 }
 
 export interface DashboardResponse {

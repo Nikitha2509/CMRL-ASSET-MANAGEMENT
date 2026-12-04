@@ -14,10 +14,10 @@ import {
 } from "lucide-react";
 import { api, downloadAuthorizedFile, getApiErrorMessage } from "@/api/client";
 import { QRLabelModal } from "@/components/QRLabelModal";
-import { AssetStatusBadge } from "@/components/StatusBadge";
+import { AssetStatusBadge, LifecycleStageBadge, WarrantyBadge } from "@/components/StatusBadge";
 import { Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import type { Asset, AssetListResponse, Category, Location } from "@/types";
 
 const STATUS_PILLS = [
@@ -59,6 +59,8 @@ export function AssetsPage() {
   const [categoryId, setCategoryId] = useState(searchParams.get("category_id") || "");
   const [locationId, setLocationId] = useState(searchParams.get("location_id") || "");
   const [statusFilter, setStatusFilter] = useState(searchParams.get("status") || "");
+  const [warrantyFilter, setWarrantyFilter] = useState(searchParams.get("warranty_state") || "");
+  const [lifecycleFilter, setLifecycleFilter] = useState(searchParams.get("lifecycle_stage") || "");
   const [sortBy, setSortBy] = useState("asset_id");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
@@ -97,6 +99,8 @@ export function AssetsPage() {
           category_id: categoryId || undefined,
           location_id: locationId || undefined,
           status: statusFilter || undefined,
+          warranty_state: warrantyFilter || undefined,
+          lifecycle_stage: lifecycleFilter || undefined,
           sort_by: sortBy,
           sort_dir: sortDir,
           page,
@@ -107,7 +111,7 @@ export function AssetsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, categoryId, locationId, statusFilter, sortBy, sortDir, page]);
+  }, [search, categoryId, locationId, statusFilter, warrantyFilter, lifecycleFilter, sortBy, sortDir, page]);
 
   useEffect(() => {
     fetchAssets();
@@ -137,6 +141,8 @@ export function AssetsPage() {
     setCategoryId("");
     setLocationId("");
     setStatusFilter("");
+    setWarrantyFilter("");
+    setLifecycleFilter("");
     setPage(1);
     setSearchParams({}, { replace: true });
   };
@@ -147,10 +153,12 @@ export function AssetsPage() {
     if (categoryId) params.set("category_id", categoryId);
     if (locationId) params.set("location_id", locationId);
     if (statusFilter) params.set("status", statusFilter);
+    if (warrantyFilter) params.set("warranty_state", warrantyFilter);
+    if (lifecycleFilter) params.set("lifecycle_stage", lifecycleFilter);
     await downloadAuthorizedFile(`/api/assets/export?${params.toString()}`, `cmrl_assets.${fmt}`);
   };
 
-  const hasActiveFilters = Boolean(search || categoryId || locationId || statusFilter);
+  const hasActiveFilters = Boolean(search || categoryId || locationId || statusFilter || warrantyFilter || lifecycleFilter);
 
   return (
     <div className="space-y-5">
@@ -178,8 +186,8 @@ export function AssetsPage() {
 
       {/* Search, Quick Status Pills & Filters */}
       <Card className="space-y-3 p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="relative sm:col-span-2">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-6">
+          <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <Input
               value={search}
@@ -233,6 +241,41 @@ export function AssetsPage() {
                 {c.name}
               </option>
             ))}
+          </Select>
+          <Select
+            value={warrantyFilter}
+            onChange={(e) => {
+              setWarrantyFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Warranties</option>
+            <option value="ACTIVE">Warranty Active</option>
+            <option value="EXPIRING">Expiring Soon</option>
+            <option value="EXPIRED">Expired</option>
+            <option value="MISSING">Missing Warranty</option>
+            <option value="RETIRED">Retired / Excluded</option>
+          </Select>
+          <Select
+            value={lifecycleFilter}
+            onChange={(e) => {
+              setLifecycleFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Lifecycle Stages</option>
+            <option value="PLANNED">Planned</option>
+            <option value="PROCUREMENT_REQUESTED">Procurement Requested</option>
+            <option value="PROCURED">Procured</option>
+            <option value="RECEIVED">Received</option>
+            <option value="IN_STORE">In Store</option>
+            <option value="ASSIGNED">Assigned</option>
+            <option value="WORKING">Working</option>
+            <option value="UNDER_REPAIR">Under Repair</option>
+            <option value="DAMAGED">Damaged</option>
+            <option value="RETIRED">Retired</option>
+            <option value="DISPOSED">Disposed</option>
+            <option value="LOST">Lost</option>
           </Select>
         </div>
 
@@ -299,19 +342,24 @@ export function AssetsPage() {
                     Status <ArrowUpDown className="h-3 w-3" />
                   </span>
                 </th>
+                <th className="cursor-pointer px-4 py-3" onClick={() => toggleSort("warranty_end")}>
+                  <span className="inline-flex items-center gap-1">
+                    Warranty <ArrowUpDown className="h-3 w-3" />
+                  </span>
+                </th>
                 <th className="px-4 py-3 text-right">Actions</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {loading ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
                     Loading assets...
                   </td>
                 </tr>
               ) : !data || data.items.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="px-4 py-12 text-center text-sm text-slate-500">
+                  <td colSpan={8} className="px-4 py-12 text-center text-sm text-slate-500">
                     No assets match your current filters.
                   </td>
                 </tr>
@@ -356,6 +404,17 @@ export function AssetsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <AssetStatusBadge status={a.status} />
+                      {a.lifecycle_stage && a.lifecycle_stage !== a.status && (
+                        <div className="mt-1">
+                          <LifecycleStageBadge stage={a.lifecycle_stage} />
+                        </div>
+                      )}
+                    </td>
+                    <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
+                      <div className="space-y-1">
+                        <div>{formatDate(a.warranty_end)}</div>
+                        <WarrantyBadge state={a.warranty_state} daysRemaining={a.warranty_days_remaining} />
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -431,7 +490,7 @@ export function AssetsPage() {
       <Modal
         open={!!deleteTarget}
         onClose={() => !deleting && setDeleteTarget(null)}
-        title={`Delete ${deleteTarget?.asset_id || "Asset"}`}
+        title={`Delete Asset — ${deleteTarget?.asset_id || ""}`}
       >
         <div className="space-y-4">
           {deleteErr && (
@@ -440,8 +499,11 @@ export function AssetsPage() {
             </div>
           )}
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Are you sure you want to remove <strong>{deleteTarget?.name}</strong> (
-            <span className="font-mono font-semibold">{deleteTarget?.asset_id}</span>) from the active register?
+            Are you sure you want to delete <strong>{deleteTarget?.name}</strong> (
+            <span className="font-mono font-semibold">{deleteTarget?.asset_id}</span>)?
+          </p>
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+            This removes the asset from active CMRL registers, dashboards, and reports while preserving historical audit logs and maintenance records.
           </p>
           <div className="flex justify-end gap-2">
             <Button type="button" variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>
@@ -459,7 +521,7 @@ export function AssetsPage() {
                   await api.delete(`/assets/${deleteTarget.asset_id}`);
                   const deletedId = deleteTarget.asset_id;
                   setDeleteTarget(null);
-                  setNotice(`Asset ${deletedId} removed from active list.`);
+                  setNotice(`Asset ${deletedId} has been deleted from active registers.`);
                   await fetchAssets();
                 } catch (err) {
                   setDeleteErr(getApiErrorMessage(err, "Failed to delete asset"));
@@ -468,7 +530,7 @@ export function AssetsPage() {
                 }
               }}
             >
-              {deleting ? "Removing..." : "Confirm Delete"}
+              {deleting ? "Deleting..." : "Confirm Delete"}
             </Button>
           </div>
         </div>

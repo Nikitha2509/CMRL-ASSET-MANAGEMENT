@@ -1,5 +1,12 @@
 from datetime import date, datetime
+from decimal import Decimal
 from pydantic import BaseModel, ConfigDict, Field
+
+
+class TicketSparePartInput(BaseModel):
+    spare_part_id: int
+    quantity: int = Field(..., ge=1, le=1000)
+    notes: str | None = None
 
 
 class TicketCreate(BaseModel):
@@ -18,6 +25,14 @@ class TicketUpdateAction(BaseModel):
     priority: str | None = Field(default=None, pattern=r"^(LOW|MEDIUM|HIGH|CRITICAL)$")
     repair_notes: str = Field(..., min_length=2, max_length=2000)
     spare_parts_used: str | None = Field(default=None, max_length=255)
+    parts_used: list[TicketSparePartInput] | None = None
+    labor_cost: Decimal | None = Field(default=None, ge=0)
+    downtime_minutes: int | None = Field(default=None, ge=0)
+    event_type: str | None = None
+    work_result: str | None = None
+    next_service_date: date | None = None
+    findings: str | None = None
+    actions_performed: str | None = None
     asset_target_status: str | None = Field(default=None, pattern=r"^(WORKING|IN_STORE|RETIRED|UNDER_REPAIR|NOT_WORKING)$")
     resolution_summary: str | None = None
 

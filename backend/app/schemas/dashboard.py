@@ -14,6 +14,14 @@ class DashboardCounters(BaseModel):
     overdue_tickets: int
     expiring_warranty_30d: int
     low_stock_categories: int
+    warranty_alert_days: int = 30
+    expiring_warranty_count: int = 0
+    expired_warranty_count: int = 0
+    active_warranty_count: int = 0
+    missing_warranty_count: int = 0
+    high_priority_replacements: int = 0
+    overdue_service_count: int = 0
+    low_stock_spare_parts: int = 0
 
 
 class StationNodeSummary(BaseModel):

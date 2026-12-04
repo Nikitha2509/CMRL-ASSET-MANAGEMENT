@@ -1,14 +1,16 @@
 from datetime import datetime, timezone
 
-from app.models.asset import Asset
+from app.models.asset import Asset, AssetLifecycleEvent
 from app.models.core import Location
 from app.models.operations import AssetMovement, InventoryTransaction, MaintenanceTicket
-from app.schemas.asset import AssetOut
+from app.schemas.asset import AssetLifecycleEventOut, AssetOut
 from app.schemas.master import CategoryOut, DepartmentOut, LocationOut, VendorOut
 from app.schemas.operations import MovementOut, TicketOut, TicketUpdateOut, InventoryTransactionOut
+from app.services.warranty import compute_warranty_state
 
 
-def asset_to_out(asset: Asset) -> AssetOut:
+def asset_to_out(asset: Asset, alert_days: int = 30) -> AssetOut:
+    w_state, w_days = compute_warranty_state(asset, alert_days=alert_days)
     return AssetOut(
         id=asset.id,
         asset_id=asset.asset_id,
@@ -21,12 +23,42 @@ def asset_to_out(asset: Asset) -> AssetOut:
         purchase_cost=asset.purchase_cost,
         warranty_start=asset.warranty_start,
         warranty_end=asset.warranty_end,
+        warranty_provider=asset.warranty_provider,
+        warranty_type=asset.warranty_type,
+        warranty_coverage=asset.warranty_coverage,
+        warranty_contact=asset.warranty_contact,
+        warranty_claim_number=asset.warranty_claim_number,
+        warranty_terms=asset.warranty_terms,
+        warranty_contract_url=asset.warranty_contract_path,
+        warranty_state=w_state,
+        warranty_days_remaining=w_days,
         vendor=VendorOut.model_validate(asset.vendor) if asset.vendor else None,
         location=location_to_out(asset.location),
         department=DepartmentOut.model_validate(asset.department) if asset.department else None,
         assigned_to_name=asset.assigned_to_name,
         assigned_to_user_id=asset.assigned_to_user_id,
         status=asset.status,
+        lifecycle_stage=asset.lifecycle_stage or "IN_STORE",
+        procurement_request_date=asset.procurement_request_date,
+        purchase_order_ref=asset.purchase_order_ref,
+        requisition_number=asset.requisition_number,
+        expected_delivery_date=asset.expected_delivery_date,
+        received_date=asset.received_date,
+        receiving_inspector=asset.receiving_inspector,
+        commissioning_date=asset.commissioning_date,
+        deployment_date=asset.deployment_date,
+        retirement_date=asset.retirement_date,
+        retirement_reason=asset.retirement_reason,
+        disposal_date=asset.disposal_date,
+        disposal_method=asset.disposal_method,
+        disposal_vendor=asset.disposal_vendor,
+        disposal_cost_or_recovery=asset.disposal_cost_or_recovery,
+        final_disposition_ref=asset.final_disposition_ref,
+        disposal_checklist=asset.disposal_checklist or {},
+        replaced_by_asset_id=asset.replaced_by_asset_id,
+        useful_life_years=asset.useful_life_years,
+        replacement_cost_override=asset.replacement_cost_override,
+        replacement_notes=asset.replacement_notes,
         description=asset.description,
         remarks=asset.remarks,
         qr_code_data=asset.qr_code_data,
@@ -36,6 +68,27 @@ def asset_to_out(asset: Asset) -> AssetOut:
         is_archived=asset.is_archived,
         created_at=asset.created_at,
         updated_at=asset.updated_at,
+    )
+
+
+def lifecycle_event_to_out(ev: AssetLifecycleEvent) -> AssetLifecycleEventOut:
+    return AssetLifecycleEventOut(
+        id=ev.id,
+        asset_id=ev.asset_id,
+        previous_stage=ev.previous_stage,
+        new_stage=ev.new_stage,
+        location_id=ev.location_id,
+        location_name=ev.location_name or (ev.location.name if ev.location else None),
+        custodian_name=ev.custodian_name,
+        actor_id=ev.actor_id,
+        actor_name=ev.actor_name,
+        approved_by_id=ev.approved_by_id,
+        approved_by_name=ev.approved_by_name,
+        approval_status=ev.approval_status,
+        reference_number=ev.reference_number,
+        remarks=ev.remarks,
+        details=ev.details or {},
+        event_at=ev.event_at,
     )
 
 
