@@ -34,9 +34,10 @@ async def lifespan(_app: FastAPI):
     db = SessionLocal()
     try:
         from app.models.asset import Asset
+        has_legacy = db.query(Asset).filter(Asset.asset_id.like("CMRL-IT-%")).first() is not None
         asset_count = db.query(func.count(Asset.id)).scalar() or 0
-        if asset_count == 0 or settings.AUTO_SEED_DEMO:
-            seed_demo_data(db, force=(asset_count == 0))
+        if asset_count == 0 or has_legacy or settings.AUTO_SEED_DEMO:
+            seed_demo_data(db, force=(asset_count == 0 or has_legacy))
     finally:
         db.close()
     yield

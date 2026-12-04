@@ -182,7 +182,7 @@ NEW_ASSET_SPECS = [
         "cpu": "I7",
         "os": "WIN 11",
         "emp_id": None,
-        "user": None,
+        "user": "SCRAP",
         "dsgn": None,
         "dept": "IT",
         "workstation": None,
@@ -234,7 +234,7 @@ NEW_ASSET_SPECS = [
         "cpu": "I7",
         "os": "WIN 11",
         "emp_id": None,
-        "user": None,
+        "user": "SCRAP",
         "dsgn": None,
         "dept": "IT",
         "workstation": None,
@@ -260,7 +260,7 @@ NEW_ASSET_SPECS = [
         "cpu": "I7",
         "os": "WIN 11",
         "emp_id": None,
-        "user": None,
+        "user": "SCRAP",
         "dsgn": None,
         "dept": "IT",
         "workstation": None,
@@ -312,7 +312,7 @@ NEW_ASSET_SPECS = [
         "cpu": "I7",
         "os": "WIN 11",
         "emp_id": None,
-        "user": None,
+        "user": "SCRAP",
         "dsgn": None,
         "dept": "IT",
         "workstation": None,
@@ -364,7 +364,7 @@ NEW_ASSET_SPECS = [
         "cpu": "I7",
         "os": "WIN 11",
         "emp_id": "1585",
-        "user": None,
+        "user": "IT STOCK",
         "dsgn": None,
         "dept": "IT",
         "workstation": None,
@@ -520,7 +520,7 @@ NEW_ASSET_SPECS = [
         "cpu": "I7",
         "os": "WIN 11",
         "emp_id": None,
-        "user": None,
+        "user": "SCRAP",
         "dsgn": None,
         "dept": "IT",
         "workstation": None,
@@ -539,6 +539,11 @@ NEW_ASSET_SPECS = [
 
 def seed_demo_data(db: Session, force: bool = False) -> bool:
     """Seeds official CMRL IT asset data into database."""
+    # Check if legacy demo data (e.g. CMRL-IT-*) exists in database
+    has_legacy = db.query(Asset).filter(Asset.asset_id.like("CMRL-IT-%")).first() is not None
+    if has_legacy:
+        force = True
+
     existing_assets = db.query(func.count(Asset.id)).scalar() or 0
     if existing_assets > 0 and not force:
         return False
@@ -755,7 +760,7 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
             rem_parts.append(f"Designation: {spec['dsgn']}")
         remarks = " | ".join(rem_parts) if rem_parts else "Official CMRL IT Asset"
 
-        assigned_to = spec["user"] if spec["user"] and spec["user"] not in {"SCRAP", "IT STOCK"} else None
+        assigned_to = spec["user"] if spec["user"] else None
 
         p_date = today - timedelta(days=days_ago)
         w_start = p_date

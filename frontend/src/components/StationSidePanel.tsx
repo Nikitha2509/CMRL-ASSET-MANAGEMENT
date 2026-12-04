@@ -33,7 +33,7 @@ export function StationSidePanel({
           </div>
         ) : (
           <div className="flex items-center gap-2 text-sm font-medium text-slate-500">
-            <MapPin className="h-4 w-4 animate-pulse" /> Loading Nandanam HQ zone telemetry...
+            <MapPin className="h-4 w-4 animate-pulse" /> Loading location details...
           </div>
         )}
         <button
@@ -46,7 +46,7 @@ export function StationSidePanel({
 
       {loading && (
         <div className="flex flex-1 items-center justify-center p-8 text-sm text-slate-500">
-          Fetching HQ zone IT asset diagnostics...
+          Loading assets at this location...
         </div>
       )}
 
@@ -83,7 +83,7 @@ export function StationSidePanel({
           {detail.node.in_store_count > 0 && (
             <div className="flex items-center justify-between rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-medium text-blue-800 dark:border-blue-900 dark:bg-blue-950/40 dark:text-blue-200">
               <span className="flex items-center gap-2">
-                <Package className="h-4 w-4" /> Spare Assets Buffered in Store
+                <Package className="h-4 w-4" /> Available in Store
               </span>
               <span className="font-bold">{detail.node.in_store_count}</span>
             </div>

@@ -110,8 +110,8 @@ export function QRScannerPage() {
   return (
     <div className="mx-auto max-w-4xl space-y-5">
       <PageHeader
-        title="QR Code Scanner & Asset Quick Lookup"
-        subtitle="Scan a CMRL asset QR label via device camera, upload a QR image, or enter an Asset ID"
+        title="Scan QR Code"
+        subtitle="Scan a laptop QR sticker, upload a photo, or type an Asset ID"
       />
 
       <div className="grid grid-cols-1 gap-5 md:grid-cols-2">
@@ -161,7 +161,7 @@ export function QRScannerPage() {
         {/* Manual Entry & Scanned Quick Actions */}
         <Card className="p-5">
           <h3 className="mb-3 flex items-center gap-2 text-sm font-bold">
-            <Search className="h-4 w-4 text-[#009E49]" /> Direct Asset ID Verification
+            <Search className="h-4 w-4 text-[#009E49]" /> Look Up by Asset ID
           </h3>
           <form
             onSubmit={(e) => {
@@ -208,7 +208,7 @@ export function QRScannerPage() {
                   <strong>{resolvedAsset.location.name}</strong>
                 </div>
                 <div>
-                  <span className="block text-[10px] uppercase text-slate-400">Custodian</span>
+                  <span className="block text-[10px] uppercase text-slate-400">Assigned To</span>
                   <strong>{resolvedAsset.assigned_to_name || "In Store"}</strong>
                 </div>
               </div>

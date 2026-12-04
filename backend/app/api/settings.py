@@ -8,7 +8,7 @@ from app.models.asset import AuditLog
 from app.models.core import SystemSetting, User
 from app.schemas.master import SettingOut, SettingsBulkUpdate
 from app.services.lifecycle import log_audit
-from app.services.seed import purge_operational_demo_records
+from app.services.seed import purge_operational_demo_records, seed_demo_data
 
 router = APIRouter(prefix="/api/settings", tags=["Settings & Audit"])
 
@@ -78,19 +78,20 @@ def purge_demo_data_endpoint(
     current_user: User = Depends(require_roles("ADMIN")),
 ):
     counts = purge_operational_demo_records(db)
+    seed_demo_data(db, force=True)
     log_audit(
         db,
         user=current_user,
         action="DEMO_DATA_PURGED",
         entity_type="SYSTEM",
         entity_id="ALL",
-        summary="Purged all demo assets, tickets, and transactions for official CMRL production use.",
+        summary="Purged all demo records and restored the 20 official CMRL laptop assets.",
         details={"purged_counts": counts},
     )
     db.commit()
-    ws_manager.broadcast_sync("DATA_RESET", {"message": "Demo data purged"})
+    ws_manager.broadcast_sync("DATA_RESET", {"message": "Demo data purged and official CMRL assets restored"})
     return {
         "status": "success",
-        "message": "Demo operational records successfully purged. System reset to clean official CMRL production state.",
+        "message": "Demo operational records successfully purged. 20 official CMRL laptop assets verified in production state.",
         "purged_counts": counts,
     }

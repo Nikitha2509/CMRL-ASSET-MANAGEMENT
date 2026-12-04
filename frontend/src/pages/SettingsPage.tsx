@@ -17,6 +17,19 @@ interface AuditEntry {
   created_at: string;
 }
 
+const SETTING_LABELS: Record<string, string> = {
+  organization_name: "Organization Name",
+  warranty_alert_days: "Warranty Expiry Alert (Days)",
+  ticket_sla_hours_critical: "Critical Issue SLA (Hours)",
+  ticket_sla_hours_standard: "Standard Issue SLA (Hours)",
+  enable_email_notifications: "Email Notifications",
+  enable_sms_notifications: "SMS Notifications",
+};
+
+function formatSettingTitle(key: string): string {
+  return SETTING_LABELS[key] || key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
 export function SettingsPage() {
   const { hasRole } = useAuth();
   const { scanAlerts } = useLive();
@@ -69,12 +82,12 @@ export function SettingsPage() {
   return (
     <div className="space-y-6">
       <PageHeader
-        title="System Settings & Audit Governance"
-        subtitle="Configure operational alert thresholds, notification channels, and inspect immutable audit logs"
+        title="Settings"
+        subtitle="Manage organization preferences, alert thresholds, and system audit logs"
         actions={
           canScan && (
             <Button variant="outline" size="sm" onClick={handleRunAlertScan}>
-              <BellRing className="h-4 w-4" /> Run Alert Scanner
+              <BellRing className="h-4 w-4" /> Check Alerts Now
             </Button>
           )
         }
@@ -91,14 +104,14 @@ export function SettingsPage() {
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
-          <h3 className="mb-4 text-sm font-bold uppercase tracking-wider text-slate-500">
-            Platform Configuration Parameters
+          <h3 className="mb-4 text-sm font-bold text-slate-800 dark:text-slate-100">
+            General Settings
           </h3>
           <form onSubmit={handleSave} className="space-y-4">
             {settings.map((s) => (
               <div key={s.key} className="grid grid-cols-1 gap-2 border-b border-slate-100 pb-3 dark:border-slate-800 sm:grid-cols-2">
                 <div>
-                  <p className="font-mono text-xs font-bold text-slate-800 dark:text-slate-200">{s.key}</p>
+                  <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{formatSettingTitle(s.key)}</p>
                   <p className="text-[11px] text-slate-500">{s.description}</p>
                 </div>
                 <Input
@@ -147,9 +160,9 @@ export function SettingsPage() {
 
           {isAdmin && (
             <div className="border-t border-slate-200 pt-4 dark:border-slate-800">
-              <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Database Administration</h4>
+              <h4 className="text-xs font-bold text-slate-700 dark:text-slate-200">Reset Official Data</h4>
               <p className="mt-1 text-xs text-slate-500">
-                Purge all fictional demo hardware, tickets, and transactions to leave a pristine clean database ready for official asset entry.
+                Clear temporary operational records and restore the 20 official CMRL laptop records.
               </p>
               {purgeSuccess && (
                 <div className="mt-2 rounded bg-emerald-50 p-2 text-xs font-medium text-emerald-700">
@@ -167,7 +180,7 @@ export function SettingsPage() {
                   setPurgeModalOpen(true);
                 }}
               >
-                <Trash2 className="h-3.5 w-3.5" /> Purge Demo Data for Production
+                <Trash2 className="h-3.5 w-3.5" /> Reset to Official CMRL Data
               </Button>
             </div>
           )}
@@ -216,7 +229,7 @@ export function SettingsPage() {
       <Modal
         open={purgeModalOpen}
         onClose={() => !purging && setPurgeModalOpen(false)}
-        title="Purge Demo Data for Production"
+        title="Reset to Official CMRL Data"
       >
         <div className="space-y-4">
           {purgeErr && (
@@ -225,14 +238,15 @@ export function SettingsPage() {
             </div>
           )}
           <p className="text-sm text-slate-700 dark:text-slate-300">
-            This will permanently remove all <strong>sample assets, dummy fault tickets, movements, and test transactions</strong> from the database.
+            This will remove all temporary test changes and restore the <strong>20 official CMRL laptop records</strong>{" "}
+            (<span className="font-mono">CMRL-LAPTOP-001</span> to <span className="font-mono">020</span>).
           </p>
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-200">
-            <p className="font-bold">What is preserved:</p>
+            <p className="font-bold">What stays intact:</p>
             <ul className="mt-1 list-disc pl-4 space-y-0.5 text-slate-600 dark:text-slate-300">
-              <li>All Nandanam Head Office Location Zones (5F, 4F, 3F, 2F, GF, B1)</li>
-              <li>CMRL Departments, Hardware Categories &amp; Vendors</li>
-              <li>Admin user login &amp; Role-based access permissions</li>
+              <li>All CMRL locations, departments, and categories</li>
+              <li>The 20 official CMRL laptop records</li>
+              <li>User accounts and permissions</li>
             </ul>
           </div>
           <div className="flex justify-end gap-2 pt-2">
@@ -253,13 +267,13 @@ export function SettingsPage() {
                   const logs = await api.get<AuditEntry[]>("/settings/audit-logs");
                   setAuditLogs(logs.data);
                 } catch (err) {
-                  setPurgeErr(getApiErrorMessage(err, "Failed to purge demo records"));
+                  setPurgeErr(getApiErrorMessage(err, "Failed to reset database"));
                 } finally {
                   setPurging(false);
                 }
               }}
             >
-              {purging ? "Purging Records..." : "Confirm Purge"}
+              {purging ? "Resetting..." : "Confirm Reset"}
             </Button>
           </div>
         </div>

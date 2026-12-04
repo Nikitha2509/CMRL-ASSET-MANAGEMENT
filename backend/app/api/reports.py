@@ -251,12 +251,19 @@ def get_analytics(
     loc_map: dict[str, dict[str, Any]] = {}
     for a in assets:
         lname = a.location.name if a.location else "Unknown"
-        row = loc_map.setdefault(lname, {"name": lname, "working": 0, "faulty": 0, "total": 0})
+        row = loc_map.setdefault(
+            lname,
+            {"name": lname, "working": 0, "in_store": 0, "faulty": 0, "retired": 0, "total": 0},
+        )
         row["total"] += 1
         if a.status == "WORKING":
             row["working"] += 1
+        elif a.status == "IN_STORE":
+            row["in_store"] += 1
         elif a.status in {"NOT_WORKING", "UNDER_REPAIR"}:
             row["faulty"] += 1
+        elif a.status == "RETIRED":
+            row["retired"] += 1
     station_dist = sorted(loc_map.values(), key=lambda x: -x["total"])[:12]
 
     # Monthly fault & resolution trends (last 6 months from tickets)

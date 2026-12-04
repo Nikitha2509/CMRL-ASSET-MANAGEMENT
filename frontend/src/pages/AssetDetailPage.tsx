@@ -41,6 +41,21 @@ interface AssetDetailResponse {
   journey: AssetJourneyEvent[];
 }
 
+function parseLabeledParts(raw?: string | null): { key?: string; value: string }[] {
+  if (!raw) return [];
+  return raw
+    .split("|")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((part) => {
+      const idx = part.indexOf(":");
+      if (idx > 0 && idx < 24) {
+        return { key: part.slice(0, idx).trim(), value: part.slice(idx + 1).trim() };
+      }
+      return { value: part };
+    });
+}
+
 export function AssetDetailPage() {
   const { assetId } = useParams<{ assetId: string }>();
   const navigate = useNavigate();
@@ -187,7 +202,7 @@ export function AssetDetailPage() {
   };
 
   if (loading) {
-    return <div className="p-12 text-center text-sm text-slate-500">Loading asset dossier...</div>;
+    return <div className="p-12 text-center text-sm text-slate-500">Loading asset details...</div>;
   }
 
   if (error || !detail) {
@@ -195,19 +210,21 @@ export function AssetDetailPage() {
       <Card className="mx-auto max-w-lg p-8 text-center">
         <p className="text-base font-semibold text-red-600">{error || "Asset not found"}</p>
         <Button className="mt-4" variant="outline" onClick={() => navigate("/assets")}>
-          Back to Asset Register
+          Back to All Assets
         </Button>
       </Card>
     );
   }
 
   const a = detail.asset;
+  const specItems = parseLabeledParts(a.description);
+  const remarkItems = parseLabeledParts(a.remarks);
 
   return (
     <div className="space-y-5">
       <div className="flex items-center gap-2 text-xs text-slate-500">
         <Link to="/assets" className="inline-flex items-center gap-1 hover:text-[#0066B3]">
-          <ArrowLeft className="h-3.5 w-3.5" /> Asset Register
+          <ArrowLeft className="h-3.5 w-3.5" /> All Assets
         </Link>
         <span>/</span>
         <span className="font-mono font-semibold text-slate-700 dark:text-slate-300">{a.asset_id}</span>
@@ -219,21 +236,21 @@ export function AssetDetailPage() {
         actions={
           <>
             <Button variant="outline" size="sm" onClick={() => setQrOpen(true)}>
-              <Printer className="h-3.5 w-3.5" /> Print QR Tag
+              <Printer className="h-3.5 w-3.5" /> Print QR
             </Button>
             {canChangeStatus && a.status !== "RETIRED" && (
               <Button variant="danger" size="sm" onClick={() => setFaultModalOpen(true)}>
-                <AlertTriangle className="h-3.5 w-3.5" /> Report Fault
+                <AlertTriangle className="h-3.5 w-3.5" /> Report Issue
               </Button>
             )}
             {canEdit && a.status !== "RETIRED" && (
               <Button variant="outline" size="sm" onClick={() => setTransferModalOpen(true)}>
-                <ArrowLeftRight className="h-3.5 w-3.5" /> Transfer Location
+                <ArrowLeftRight className="h-3.5 w-3.5" /> Move
               </Button>
             )}
             {canChangeStatus && a.status !== "RETIRED" && (
               <Button size="sm" onClick={() => setStatusModalOpen(true)}>
-                Update Status
+                Change Status
               </Button>
             )}
             {canEdit && (
@@ -251,7 +268,7 @@ export function AssetDetailPage() {
                   setDeleteModalOpen(true);
                 }}
               >
-                <Trash2 className="h-3.5 w-3.5" /> Delete Asset
+                <Trash2 className="h-3.5 w-3.5" /> Delete
               </Button>
             )}
           </>
@@ -260,42 +277,42 @@ export function AssetDetailPage() {
 
       {a.is_archived && (
         <div className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-xs font-medium text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200">
-          This asset has been deleted/archived from active CMRL registers. Historical audit and maintenance records remain preserved.
+          This asset has been removed from active lists. Past audit and repair history is preserved.
         </div>
       )}
 
-      {/* Top Dossier Cards */}
+      {/* Top Cards */}
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-        {/* Technical Overview */}
+        {/* Device & Assignment Details */}
         <Card className="p-5 lg:col-span-2">
           <div className="mb-4 flex items-center justify-between border-b border-slate-200 pb-3 dark:border-slate-800">
-            <h2 className="text-sm font-bold uppercase tracking-wider text-slate-500">Asset Specifications &amp; Status</h2>
+            <h2 className="text-sm font-bold text-slate-800 dark:text-slate-100">Device &amp; Assignment Details</h2>
             <AssetStatusBadge status={a.status} />
           </div>
 
           <div className="grid grid-cols-2 gap-4 text-sm sm:grid-cols-3">
             <div>
-              <p className="text-xs text-slate-400">Permanent Asset ID</p>
+              <p className="text-xs text-slate-400">Asset ID</p>
               <p className="font-mono font-bold text-[#0066B3] dark:text-sky-400">{a.asset_id}</p>
             </div>
             <div>
               <p className="text-xs text-slate-400">Category</p>
-              <p className="font-semibold">{a.category.name} ({a.category.code})</p>
+              <p className="font-semibold">{a.category.name}</p>
             </div>
             <div>
               <p className="text-xs text-slate-400">Serial Number</p>
               <p className="font-mono font-medium">{a.serial_number}</p>
             </div>
             <div>
-              <p className="text-xs text-slate-400">Current Location</p>
+              <p className="text-xs text-slate-400">Location</p>
               <p className="inline-flex items-center gap-1 font-semibold">
                 <MapPin className="h-3.5 w-3.5 text-[#009E49]" /> {a.location.name}
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-400">Assigned Custodian</p>
+              <p className="text-xs text-slate-400">Assigned To</p>
               <p className="inline-flex items-center gap-1 font-medium">
-                <UserCheck className="h-3.5 w-3.5 text-slate-400" /> {a.assigned_to_name || "Unassigned / Store"}
+                <UserCheck className="h-3.5 w-3.5 text-slate-400" /> {a.assigned_to_name || "Unassigned"}
               </p>
             </div>
             <div>
@@ -313,7 +330,7 @@ export function AssetDetailPage() {
               </p>
             </div>
             <div>
-              <p className="text-xs text-slate-400">Warranty Period</p>
+              <p className="text-xs text-slate-400">Warranty</p>
               <p className="inline-flex items-center gap-1 font-medium">
                 <ShieldCheck className="h-3.5 w-3.5 text-[#0066B3]" />
                 {formatDate(a.warranty_start)} → {formatDate(a.warranty_end)}
@@ -321,14 +338,34 @@ export function AssetDetailPage() {
             </div>
           </div>
 
-          {a.description && (
-            <div className="mt-4 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-950 dark:text-slate-300">
-              <strong className="text-slate-800 dark:text-slate-200">Hardware Specifications:</strong> {a.description}
+          {specItems.length > 0 && (
+            <div className="mt-5 border-t border-slate-100 pt-4 dark:border-slate-800">
+              <p className="mb-2.5 text-xs font-semibold text-slate-500">Hardware &amp; Peripherals</p>
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+                {specItems.map((item, idx) => (
+                  <div
+                    key={idx}
+                    className="rounded-lg border border-slate-200 bg-slate-50/70 px-3 py-2 dark:border-slate-800 dark:bg-slate-950"
+                  >
+                    {item.key && <p className="text-[11px] text-slate-400">{item.key}</p>}
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-200">{item.value}</p>
+                  </div>
+                ))}
+              </div>
             </div>
           )}
-          {a.remarks && (
-            <div className="mt-2 rounded-lg bg-slate-50 p-3 text-xs text-slate-600 dark:bg-slate-950 dark:text-slate-300">
-              <strong className="text-slate-800 dark:text-slate-200">Remarks &amp; Custodian Info:</strong> {a.remarks}
+
+          {remarkItems.length > 0 && (
+            <div className="mt-4 flex flex-wrap gap-2">
+              {remarkItems.map((item, idx) => (
+                <span
+                  key={idx}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs text-slate-700 dark:border-slate-800 dark:bg-slate-950 dark:text-slate-300"
+                >
+                  {item.key && <span className="text-slate-400">{item.key}:</span>}
+                  <span className="font-medium">{item.value}</span>
+                </span>
+              ))}
             </div>
           )}
 
@@ -389,10 +426,10 @@ export function AssetDetailPage() {
         <div className="flex flex-wrap border-b border-slate-200 bg-slate-50 px-4 dark:border-slate-800 dark:bg-slate-950">
           {(
             [
-              { id: "journey", label: `Asset Journey (${detail.journey.length})`, icon: Clock },
-              { id: "maintenance", label: `Fault Tickets (${detail.tickets.length})`, icon: Wrench },
-              { id: "movements", label: `Movements (${detail.movements.length})`, icon: ArrowLeftRight },
-              { id: "status", label: `Status History (${detail.status_history.length})`, icon: History },
+              { id: "journey", label: `Timeline (${detail.journey.length})`, icon: Clock },
+              { id: "maintenance", label: `Repairs (${detail.tickets.length})`, icon: Wrench },
+              { id: "movements", label: `Transfers (${detail.movements.length})`, icon: ArrowLeftRight },
+              { id: "status", label: `Status Log (${detail.status_history.length})`, icon: History },
             ] as const
           ).map((t) => {
             const Icon = t.icon;

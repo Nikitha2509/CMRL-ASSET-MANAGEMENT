@@ -11,11 +11,10 @@ import {
   MapPin,
   Menu,
   Moon,
-  PlusCircle,
+  Plus,
   QrCode,
   Search,
   Settings,
-  ShieldCheck,
   Sun,
   Users,
   Wifi,
@@ -38,18 +37,37 @@ interface NavItem {
   roles?: RoleName[];
 }
 
-const NAV_ITEMS: NavItem[] = [
-  { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
-  { label: "Asset Management", to: "/assets", icon: Box },
-  { label: "Add New Asset", to: "/assets/new", icon: PlusCircle, roles: ["ADMIN", "STORE_KEEPER"] },
-  { label: "QR Scanner", to: "/scanner", icon: QrCode },
-  { label: "Asset Movement", to: "/movements", icon: ArrowLeftRight },
-  { label: "Fault & Maintenance", to: "/maintenance", icon: Wrench },
-  { label: "Inventory / Store", to: "/inventory", icon: Activity },
-  { label: "Locations", to: "/locations", icon: MapPin },
-  { label: "Reports & Analytics", to: "/reports", icon: BarChart3 },
-  { label: "User Management", to: "/users", icon: Users, roles: ["ADMIN"] },
-  { label: "Settings", to: "/settings", icon: Settings },
+interface NavGroup {
+  title: string;
+  items: NavItem[];
+}
+
+const NAV_GROUPS: NavGroup[] = [
+  {
+    title: "Main",
+    items: [
+      { label: "Overview", to: "/dashboard", icon: LayoutDashboard },
+      { label: "All Assets", to: "/assets", icon: Box },
+      { label: "Scan QR Code", to: "/scanner", icon: QrCode },
+    ],
+  },
+  {
+    title: "Operations",
+    items: [
+      { label: "Repairs & Issues", to: "/maintenance", icon: Wrench },
+      { label: "Transfers", to: "/movements", icon: ArrowLeftRight },
+      { label: "Stock Room", to: "/inventory", icon: Activity },
+    ],
+  },
+  {
+    title: "Manage",
+    items: [
+      { label: "Locations", to: "/locations", icon: MapPin },
+      { label: "Reports", to: "/reports", icon: BarChart3 },
+      { label: "Users", to: "/users", icon: Users, roles: ["ADMIN"] },
+      { label: "Settings", to: "/settings", icon: Settings },
+    ],
+  },
 ];
 
 export function AppLayout() {
@@ -95,7 +113,7 @@ export function AppLayout() {
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const visibleNav = NAV_ITEMS.filter((item) => !item.roles || (user && item.roles.includes(user.role.name)));
+  const canAddAsset = !!user && (user.role.name === "ADMIN" || user.role.name === "STORE_KEEPER");
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
@@ -110,7 +128,7 @@ export function AppLayout() {
       {/* Deep Navy Sidebar */}
       <aside
         className={cn(
-          "no-print fixed inset-y-0 left-0 z-40 flex w-64 flex-col bg-[#0A192F] text-slate-200 transition-transform duration-200 lg:static lg:translate-x-0",
+          "no-print fixed inset-y-0 left-0 z-40 flex w-60 flex-col bg-[#0A192F] text-slate-200 transition-transform duration-200 lg:static lg:translate-x-0",
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         )}
       >
@@ -121,9 +139,7 @@ export function AppLayout() {
             </div>
             <div>
               <p className="text-sm font-bold tracking-tight text-white">CMRL ITAM</p>
-              <p className="text-[10px] font-medium uppercase tracking-wider text-sky-300/80">
-                Nandanam HQ Control
-              </p>
+              <p className="text-[11px] text-sky-300/80">IT Asset Portal</p>
             </div>
           </Link>
           <button
@@ -140,27 +156,55 @@ export function AppLayout() {
           <div className="w-1/2 bg-[#009E49]" />
         </div>
 
-        <nav className="flex-1 space-y-1 overflow-y-auto px-3 py-4">
-          {visibleNav.map((item) => {
-            const Icon = item.icon;
+        {canAddAsset && (
+          <div className="px-3 pt-4">
+            <Link
+              to="/assets/new"
+              onClick={() => setSidebarOpen(false)}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#009E49] px-3 py-2 text-sm font-semibold text-white shadow-sm transition-colors hover:bg-[#00863e]"
+            >
+              <Plus className="h-4 w-4" />
+              Add New Asset
+            </Link>
+          </div>
+        )}
+
+        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+          {NAV_GROUPS.map((group) => {
+            const visibleItems = group.items.filter(
+              (item) => !item.roles || (user && item.roles.includes(user.role.name))
+            );
+            if (visibleItems.length === 0) return null;
             return (
-              <NavLink
-                key={item.to}
-                to={item.to}
-                end={item.to === "/assets" || item.to === "/dashboard"}
-                onClick={() => setSidebarOpen(false)}
-                className={({ isActive }) =>
-                  cn(
-                    "flex items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors",
-                    isActive
-                      ? "bg-[#0066B3] text-white shadow-sm"
-                      : "text-slate-300 hover:bg-white/10 hover:text-white"
-                  )
-                }
-              >
-                <Icon className="h-4 w-4 shrink-0" />
-                <span>{item.label}</span>
-              </NavLink>
+              <div key={group.title}>
+                <p className="mb-1.5 px-3 text-[10px] font-semibold uppercase tracking-wider text-slate-400">
+                  {group.title}
+                </p>
+                <div className="space-y-0.5">
+                  {visibleItems.map((item) => {
+                    const Icon = item.icon;
+                    return (
+                      <NavLink
+                        key={item.to}
+                        to={item.to}
+                        end={item.to === "/assets" || item.to === "/dashboard"}
+                        onClick={() => setSidebarOpen(false)}
+                        className={({ isActive }) =>
+                          cn(
+                            "flex items-center gap-3 rounded-lg px-3 py-2 text-sm font-medium transition-colors",
+                            isActive
+                              ? "bg-[#0066B3] text-white shadow-sm"
+                              : "text-slate-300 hover:bg-white/10 hover:text-white"
+                          )
+                        }
+                      >
+                        <Icon className="h-4 w-4 shrink-0" />
+                        <span>{item.label}</span>
+                      </NavLink>
+                    );
+                  })}
+                </div>
+              </div>
             );
           })}
         </nav>
@@ -173,15 +217,9 @@ export function AppLayout() {
               ) : (
                 <WifiOff className="h-3.5 w-3.5 text-amber-400" />
               )}
-              Live Telemetry
-            </span>
-            <span className={cn("font-semibold", connected ? "text-emerald-400" : "text-amber-400")}>
-              {connected ? "ONLINE" : "POLLING"}
+              {connected ? "Live sync active" : "Auto-refresh"}
             </span>
           </div>
-          <p className="mt-2 px-1 text-[10px] leading-tight text-slate-400">
-            Chennai Metro Rail Limited • IT Infrastructure
-          </p>
         </div>
       </aside>
 
@@ -204,9 +242,22 @@ export function AppLayout() {
                 type="text"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
-                placeholder="Search Asset ID (e.g. CMRL-LAPTOP-001), serial, employee, zone..."
-                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0066B3] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
+                placeholder="Search laptops, staff, serial no., or floor..."
+                className="h-9 w-full rounded-lg border border-slate-200 bg-slate-50 pl-9 pr-8 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#0066B3] focus:bg-white focus:outline-none dark:border-slate-700 dark:bg-slate-950 dark:text-slate-100"
               />
+              {searchTerm && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchTerm("");
+                    setSearchResults(null);
+                  }}
+                  aria-label="Clear search"
+                  className="absolute right-2.5 top-2.5 text-slate-400 hover:text-slate-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              )}
               {searchResults && (
                 <div className="absolute left-0 right-0 top-11 z-40 max-h-96 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl dark:border-slate-700 dark:bg-slate-900">
                   {searchResults.assets.length === 0 &&
@@ -372,10 +423,9 @@ export function AppLayout() {
               <div className="flex items-center gap-2.5 border-l border-slate-200 pl-3 dark:border-slate-700">
                 <div className="hidden text-right sm:block">
                   <p className="text-xs font-semibold text-slate-900 dark:text-slate-100">{user.full_name}</p>
-                  <span className="inline-flex items-center gap-1 rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide text-[#0066B3] dark:bg-slate-800 dark:text-sky-300">
-                    <ShieldCheck className="h-3 w-3" />
-                    {user.role.name.replace("_", " ")}
-                  </span>
+                  <p className="text-[11px] capitalize text-slate-500 dark:text-slate-400">
+                    {user.role.name.replace(/_/g, " ").toLowerCase()}
+                  </p>
                 </div>
                 <button
                   onClick={() => {
