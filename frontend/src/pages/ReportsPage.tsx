@@ -17,7 +17,7 @@ import {
 import { Download, FileSpreadsheet, FileText } from "lucide-react";
 import { api, downloadAuthorizedFile } from "@/api/client";
 import { Button, Card, Input, PageHeader, Select } from "@/components/ui";
-import type { Category, Location } from "@/types";
+import type { Category, Department, Location } from "@/types";
 
 const REPORT_TYPES = [
   { id: "asset_register", label: "1. Total Asset Register" },
@@ -26,9 +26,19 @@ const REPORT_TYPES = [
   { id: "category_wise", label: "4. Category-wise Asset Report" },
   { id: "fault_maintenance", label: "5. Fault & Maintenance Report" },
   { id: "asset_movement", label: "6. Asset Movement Report" },
-  { id: "warranty_expiry", label: "7. Warranty Expiry Report" },
-  { id: "spare_inventory", label: "8. Spare Inventory Report" },
+  { id: "warranty_expiry", label: "7. Warranty Expiry & Renewal Report" },
+  { id: "spare_inventory", label: "8. Spare Store Asset Buffer Report" },
   { id: "retired_assets", label: "9. Retired Asset Report" },
+  { id: "service_history", label: "10. Asset Service History Report" },
+  { id: "inspection_schedules", label: "11. Inspection Schedules & Overdue Report" },
+  { id: "lifecycle_disposal", label: "12. Lifecycle & Disposal Report" },
+  { id: "spare_parts_inventory", label: "13. Spare Parts Stock & Valuation" },
+  { id: "spare_parts_usage", label: "14. Spare Parts Usage & Transactions" },
+  { id: "maintenance_cost", label: "15. Maintenance Cost Breakdown" },
+  { id: "budget_forecast", label: "16. Budget Forecasts & Variance" },
+  { id: "replacement_candidates", label: "17. Replacement Candidates Report" },
+  { id: "expenditure_summary", label: "18. Purchase / Maint / Repl Expenditure" },
+  { id: "maintenance_downtime", label: "19. Maintenance Downtime Analysis" },
 ];
 
 const STATUS_COLORS: Record<string, string> = {
@@ -60,22 +70,27 @@ export function ReportsPage() {
   const [reportType, setReportType] = useState("asset_register");
   const [locationId, setLocationId] = useState("");
   const [categoryId, setCategoryId] = useState("");
+  const [departmentId, setDepartmentId] = useState("");
   const [dateFrom, setDateFrom] = useState("");
   const [dateTo, setDateTo] = useState("");
 
   const [locations, setLocations] = useState<Location[]>([]);
   const [categories, setCategories] = useState<Category[]>([]);
+  const [departments, setDepartments] = useState<Department[]>([]);
   const [analytics, setAnalytics] = useState<AnalyticsData | null>(null);
   const [preview, setPreview] = useState<ReportPreview | null>(null);
   const [loadingPreview, setLoadingPreview] = useState(false);
 
   useEffect(() => {
-    Promise.all([api.get<Location[]>("/locations"), api.get<Category[]>("/master/categories")]).then(
-      ([lRes, cRes]) => {
-        setLocations(lRes.data);
-        setCategories(cRes.data);
-      }
-    );
+    Promise.all([
+      api.get<Location[]>("/locations"),
+      api.get<Category[]>("/master/categories"),
+      api.get<Department[]>("/master/departments"),
+    ]).then(([lRes, cRes, dRes]) => {
+      setLocations(lRes.data);
+      setCategories(cRes.data);
+      setDepartments(dRes.data);
+    });
   }, []);
 
   const fetchAnalytics = useCallback(async () => {
@@ -96,6 +111,7 @@ export function ReportsPage() {
           report_type: reportType,
           location_id: locationId || undefined,
           category_id: categoryId || undefined,
+          department_id: departmentId || undefined,
           date_from: dateFrom || undefined,
           date_to: dateTo || undefined,
         },
@@ -104,7 +120,7 @@ export function ReportsPage() {
     } finally {
       setLoadingPreview(false);
     }
-  }, [reportType, locationId, categoryId, dateFrom, dateTo]);
+  }, [reportType, locationId, categoryId, departmentId, dateFrom, dateTo]);
 
   useEffect(() => {
     fetchAnalytics();
@@ -118,6 +134,7 @@ export function ReportsPage() {
     const params = new URLSearchParams({ report_type: reportType, format });
     if (locationId) params.set("location_id", locationId);
     if (categoryId) params.set("category_id", categoryId);
+    if (departmentId) params.set("department_id", departmentId);
     if (dateFrom) params.set("date_from", dateFrom);
     if (dateTo) params.set("date_to", dateTo);
     await downloadAuthorizedFile(`/api/reports/export?${params.toString()}`, `cmrl_${reportType}.${format}`);
@@ -132,7 +149,7 @@ export function ReportsPage() {
 
       {/* Global Report Filters */}
       <Card className="p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <div>
             <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Nandanam HQ Zone / Floor</label>
             <Select value={locationId} onChange={(e) => setLocationId(e.target.value)}>
@@ -151,6 +168,17 @@ export function ReportsPage() {
               {categories.map((c) => (
                 <option key={c.id} value={c.id}>
                   {c.name}
+                </option>
+              ))}
+            </Select>
+          </div>
+          <div>
+            <label className="mb-1 block text-[11px] font-semibold uppercase text-slate-500">Department</label>
+            <Select value={departmentId} onChange={(e) => setDepartmentId(e.target.value)}>
+              <option value="">All Departments</option>
+              {departments.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name}
                 </option>
               ))}
             </Select>

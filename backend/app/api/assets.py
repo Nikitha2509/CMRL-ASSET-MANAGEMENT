@@ -7,15 +7,16 @@ from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, Up
 from sqlalchemy import asc, desc, or_
 from sqlalchemy.orm import Session, joinedload
 
-from app.api.serializers import asset_to_out, movement_to_out, ticket_to_out
+from app.api.serializers import asset_to_out, lifecycle_event_to_out, movement_to_out, ticket_to_out
 from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.ws import ws_manager
-from app.models.asset import Asset, AssetCategory, Attachment, StatusHistory
+from app.models.asset import Asset, AssetCategory, AssetLifecycleEvent, Attachment, StatusHistory
 from app.models.core import Location, User
-from app.models.enums import AssetStatus, InventoryTransactionType
+from app.models.enums import AssetStatus, InventoryTransactionType, LifecycleStage
 from app.models.operations import AssetMovement, InventoryTransaction, MaintenanceTicket
+from app.models.service_history import ServiceEvent
 from app.schemas.asset import (
     AssetCreate,
     AssetJourneyEvent,
@@ -24,11 +25,20 @@ from app.schemas.asset import (
     AssetStatusChange,
     AssetUpdate,
     StatusHistoryOut,
+    WarrantyUpdate,
 )
 from app.services.export_service import export_csv_bytes, export_excel_bytes
 from app.services.id_generator import generate_asset_id, generate_transaction_number
-from app.services.lifecycle import change_asset_status, create_notification, log_audit
+from app.services.lifecycle import change_asset_status, create_notification, log_audit, record_lifecycle_event
 from app.services.qr_service import build_qr_payload, ensure_asset_qr_file, generate_qr_bytes
+from app.services.replacement import analyze_asset_replacement, get_replacement_rules
+from app.services.service_history import create_service_event_record, service_event_to_out
+from app.services.warranty import (
+    build_warranty_summary,
+    check_single_asset_warranty_notification,
+    compute_warranty_state,
+    get_warranty_alert_days,
+)
 
 router = APIRouter(prefix="/api/assets", tags=["Assets & QR"])
 
@@ -79,6 +89,8 @@ def list_assets(
     location_id: int | None = Query(default=None),
     department_id: int | None = Query(default=None),
     status_filter: str | None = Query(default=None, alias="status"),
+    lifecycle_stage: str | None = Query(default=None),
+    warranty_state: str | None = Query(default=None),
     warranty_expiring_days: int | None = Query(default=None),
     include_archived: bool = Query(default=False),
     sort_by: str = Query(default="created_at"),
@@ -88,6 +100,7 @@ def list_assets(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
+    alert_days = get_warranty_alert_days(db)
     query = db.query(Asset).options(
         joinedload(Asset.category),
         joinedload(Asset.vendor),
@@ -106,6 +119,7 @@ def list_assets(
                 Asset.manufacturer.ilike(term),
                 Asset.model.ilike(term),
                 Asset.assigned_to_name.ilike(term),
+                Asset.warranty_provider.ilike(term),
             )
         )
     if category_id:
@@ -116,6 +130,8 @@ def list_assets(
         query = query.filter(Asset.department_id == department_id)
     if status_filter:
         query = query.filter(Asset.status == status_filter)
+    if lifecycle_stage:
+        query = query.filter(Asset.lifecycle_stage == lifecycle_stage)
     if warranty_expiring_days is not None:
         cutoff = date.today() + timedelta(days=warranty_expiring_days)
         query = query.filter(Asset.warranty_end.is_not(None), Asset.warranty_end <= cutoff, Asset.status != "RETIRED")
@@ -124,6 +140,7 @@ def list_assets(
         "asset_id": Asset.asset_id,
         "name": Asset.name,
         "status": Asset.status,
+        "lifecycle_stage": Asset.lifecycle_stage,
         "warranty_end": Asset.warranty_end,
         "created_at": Asset.created_at,
         "updated_at": Asset.updated_at,
@@ -131,17 +148,41 @@ def list_assets(
     sort_col = sort_map.get(sort_by, Asset.created_at)
     query = query.order_by(asc(sort_col) if sort_dir.lower() == "asc" else desc(sort_col))
 
-    total = query.count()
-    total_pages = max(1, math.ceil(total / page_size))
-    items = query.offset((page - 1) * page_size).limit(page_size).all()
+    if warranty_state:
+        all_rows = query.all()
+        target_ws = warranty_state.strip().upper()
+        filtered_rows = [
+            a for a in all_rows if compute_warranty_state(a, alert_days=alert_days)[0] == target_ws
+        ]
+        total = len(filtered_rows)
+        total_pages = max(1, math.ceil(total / page_size))
+        items = filtered_rows[(page - 1) * page_size : page * page_size]
+    else:
+        total = query.count()
+        total_pages = max(1, math.ceil(total / page_size))
+        items = query.offset((page - 1) * page_size).limit(page_size).all()
 
     return AssetListResponse(
-        items=[asset_to_out(a) for a in items],
+        items=[asset_to_out(a, alert_days=alert_days) for a in items],
         total=total,
         page=page,
         page_size=page_size,
         total_pages=total_pages,
     )
+
+
+@router.get("/warranty-expiry")
+def get_warranty_expiry_overview(
+    days: int | None = Query(default=None, ge=1, le=3650),
+    state: str | None = Query(default=None),
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    summary = build_warranty_summary(db, days=days)
+    if state:
+        target = state.strip().upper()
+        summary["items"] = [r for r in summary["items"] if r["warranty_state"] == target]
+    return summary
 
 
 @router.get("/export")
@@ -231,6 +272,7 @@ def register_asset(
     qr_payload = build_qr_payload(permanent_asset_id)
     qr_image_url = ensure_asset_qr_file(permanent_asset_id, category.code)
 
+    initial_stage = payload.lifecycle_stage or LifecycleStage.IN_STORE.value
     asset = Asset(
         asset_id=permanent_asset_id,
         name=payload.name.strip(),
@@ -242,12 +284,26 @@ def register_asset(
         purchase_cost=payload.purchase_cost,
         warranty_start=payload.warranty_start,
         warranty_end=payload.warranty_end,
+        warranty_provider=payload.warranty_provider,
+        warranty_type=payload.warranty_type,
+        warranty_coverage=payload.warranty_coverage,
+        warranty_contact=payload.warranty_contact,
+        warranty_claim_number=payload.warranty_claim_number,
+        warranty_terms=payload.warranty_terms,
         vendor_id=payload.vendor_id,
         location_id=location.id,
         department_id=payload.department_id,
         assigned_to_name=payload.assigned_to_name,
         assigned_to_user_id=payload.assigned_to_user_id,
         status=AssetStatus.IN_STORE.value,
+        lifecycle_stage=initial_stage,
+        procurement_request_date=payload.procurement_request_date,
+        purchase_order_ref=payload.purchase_order_ref,
+        requisition_number=payload.requisition_number,
+        expected_delivery_date=payload.expected_delivery_date,
+        received_date=payload.received_date,
+        receiving_inspector=payload.receiving_inspector,
+        useful_life_years=payload.useful_life_years,
         description=payload.description,
         remarks=payload.remarks,
         qr_code_data=qr_payload,
@@ -265,6 +321,15 @@ def register_asset(
             changed_by=current_user.id,
             remarks=f"Asset registered into CMRL ITAM at {location.name}",
         )
+    )
+    record_lifecycle_event(
+        db,
+        asset=asset,
+        previous_stage=None,
+        new_stage=initial_stage,
+        user=current_user,
+        reference_number=payload.purchase_order_ref or payload.requisition_number,
+        remarks=f"Asset registered into CMRL ITAM at {location.name}",
     )
     db.add(
         InventoryTransaction(
@@ -288,23 +353,13 @@ def register_asset(
         summary=f"Asset registered | {location.name}",
         details={"location": location.name, "category": category.code, "name": asset.name},
     )
-    if payload.warranty_end and payload.warranty_end <= date.today() + timedelta(days=30):
-        create_notification(
-            db,
-            title=f"Warranty Expiring Soon: {permanent_asset_id}",
-            message=f"{asset.name} ({permanent_asset_id}) warranty ends on {payload.warranty_end.isoformat()}.",
-            notification_type="WARRANTY_EXPIRY",
-            severity="WARNING",
-            entity_type="ASSET",
-            entity_id=permanent_asset_id,
-            target_role="ADMIN",
-        )
+    check_single_asset_warranty_notification(db, asset)
 
     db.commit()
     ws_manager.broadcast_sync("ASSET_REGISTERED", {"asset_id": permanent_asset_id, "location": location.name})
 
     created = _lookup_asset(db, permanent_asset_id)
-    return asset_to_out(created)
+    return asset_to_out(created, alert_days=get_warranty_alert_days(db))
 
 
 @router.post("/{asset_ref}/attachments")
@@ -409,8 +464,33 @@ def get_asset_detail(
     )
     attachments = (
         db.query(Attachment)
-        .filter(Attachment.entity_id == asset.id, Attachment.entity_type.in_(["ASSET_PHOTO", "ASSET_INVOICE"]))
+        .filter(
+            Attachment.entity_id == asset.id,
+            Attachment.entity_type.in_(["ASSET_PHOTO", "ASSET_INVOICE", "WARRANTY_CONTRACT", "DISPOSAL_DOC"]),
+        )
         .order_by(Attachment.created_at.desc())
+        .all()
+    )
+    service_events = (
+        db.query(ServiceEvent)
+        .options(
+            joinedload(ServiceEvent.asset).joinedload(Asset.category),
+            joinedload(ServiceEvent.asset).joinedload(Asset.location),
+            joinedload(ServiceEvent.ticket),
+            joinedload(ServiceEvent.technician),
+            joinedload(ServiceEvent.vendor),
+            joinedload(ServiceEvent.creator),
+            joinedload(ServiceEvent.parts_used),
+        )
+        .filter(ServiceEvent.asset_id == asset.id, ServiceEvent.is_archived.is_(False))
+        .order_by(ServiceEvent.event_timestamp.desc())
+        .all()
+    )
+    lifecycle_events = (
+        db.query(AssetLifecycleEvent)
+        .options(joinedload(AssetLifecycleEvent.location))
+        .filter(AssetLifecycleEvent.asset_id == asset.id)
+        .order_by(AssetLifecycleEvent.event_at.asc())
         .all()
     )
 
@@ -455,11 +535,27 @@ def get_asset_detail(
                 remarks=tkt.description,
             )
         )
+    for se in service_events:
+        journey.append(
+            AssetJourneyEvent(
+                id=f"srv-{se.id}",
+                event_type="SERVICE",
+                title=f"Service {se.service_number} ({se.event_type.replace('_', ' ')}): {se.title}",
+                subtitle=f"Cost: INR {se.total_cost} | Result: {se.work_result}",
+                timestamp=se.event_timestamp,
+                actor_name=(se.technician.full_name if se.technician else None) or se.service_provider or (se.creator.full_name if se.creator else "System"),
+                status=se.status_after or se.work_result,
+                remarks=se.actions_performed or se.description,
+            )
+        )
 
     journey.sort(key=lambda e: e.timestamp.replace(tzinfo=timezone.utc) if e.timestamp.tzinfo is None else e.timestamp)
 
+    alert_days = get_warranty_alert_days(db)
+    replacement_summary = analyze_asset_replacement(asset, service_events, get_replacement_rules(db), alert_days=alert_days)
+
     return {
-        "asset": asset_to_out(asset),
+        "asset": asset_to_out(asset, alert_days=alert_days),
         "status_history": [
             StatusHistoryOut(
                 id=sh.id,
@@ -474,6 +570,9 @@ def get_asset_detail(
         ],
         "tickets": [ticket_to_out(t) for t in tickets],
         "movements": [movement_to_out(m) for m in movements],
+        "service_history": [service_event_to_out(db, se) for se in service_events],
+        "lifecycle_events": [lifecycle_event_to_out(ev) for ev in lifecycle_events],
+        "replacement_analysis": replacement_summary,
         "attachments": [
             {
                 "id": att.id,
@@ -496,7 +595,7 @@ def get_asset(
     db: Session = Depends(get_db),
     _: User = Depends(get_current_user),
 ):
-    return asset_to_out(_lookup_asset(db, asset_ref))
+    return asset_to_out(_lookup_asset(db, asset_ref), alert_days=get_warranty_alert_days(db))
 
 
 @router.put("/{asset_ref}", response_model=AssetOut)
@@ -514,13 +613,18 @@ def update_asset(
 
     for field in [
         "name", "manufacturer", "model", "serial_number", "purchase_date",
-        "purchase_cost", "warranty_start", "warranty_end", "vendor_id",
-        "department_id", "assigned_to_name", "assigned_to_user_id", "description", "remarks",
+        "purchase_cost", "warranty_start", "warranty_end", "warranty_provider",
+        "warranty_type", "warranty_coverage", "warranty_contact",
+        "warranty_claim_number", "warranty_terms", "vendor_id",
+        "department_id", "assigned_to_name", "assigned_to_user_id",
+        "useful_life_years", "replacement_cost_override", "replacement_notes",
+        "description", "remarks",
     ]:
         val = getattr(payload, field)
         if val is not None:
             setattr(asset, field, val.strip() if isinstance(val, str) else val)
 
+    check_single_asset_warranty_notification(db, asset)
     log_audit(
         db,
         user=current_user,
@@ -532,7 +636,64 @@ def update_asset(
     )
     db.commit()
     ws_manager.broadcast_sync("ASSET_UPDATED", {"asset_id": asset.asset_id})
-    return asset_to_out(_lookup_asset(db, asset.asset_id))
+    return asset_to_out(_lookup_asset(db, asset.asset_id), alert_days=get_warranty_alert_days(db))
+
+
+@router.put("/{asset_ref}/warranty", response_model=AssetOut)
+def update_asset_warranty(
+    asset_ref: str,
+    payload: WarrantyUpdate,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "STORE_KEEPER")),
+):
+    asset = _lookup_asset(db, asset_ref)
+    for field in [
+        "warranty_start", "warranty_end", "warranty_provider", "warranty_type",
+        "warranty_coverage", "warranty_contact", "warranty_claim_number", "warranty_terms",
+    ]:
+        val = getattr(payload, field)
+        if val is not None:
+            setattr(asset, field, val.strip() if isinstance(val, str) else val)
+
+    check_single_asset_warranty_notification(db, asset)
+    log_audit(
+        db,
+        user=current_user,
+        action="WARRANTY_UPDATED",
+        entity_type="ASSET",
+        entity_id=asset.asset_id,
+        summary=f"Warranty details updated | {asset.asset_id}",
+        details={"warranty_end": asset.warranty_end.isoformat() if asset.warranty_end else None},
+    )
+    db.commit()
+    ws_manager.broadcast_sync("ASSET_UPDATED", {"asset_id": asset.asset_id})
+    return asset_to_out(_lookup_asset(db, asset.asset_id), alert_days=get_warranty_alert_days(db))
+
+
+@router.post("/{asset_ref}/warranty-contract", response_model=AssetOut)
+def upload_warranty_contract(
+    asset_ref: str,
+    contract: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "STORE_KEEPER")),
+):
+    asset = _lookup_asset(db, asset_ref)
+    url, mime, size = _save_upload(contract, ALLOWED_DOC_EXTS, "warranties")
+    asset.warranty_contract_path = url
+    db.add(
+        Attachment(
+            entity_type="WARRANTY_CONTRACT",
+            entity_id=asset.id,
+            file_name=contract.filename or "warranty_contract",
+            stored_path=url,
+            mime_type=mime,
+            file_size=size,
+            uploaded_by=current_user.id,
+        )
+    )
+    log_audit(db, user=current_user, action="WARRANTY_CONTRACT_UPLOADED", entity_type="ASSET", entity_id=asset.asset_id, summary=f"Warranty contract uploaded | {asset.asset_id}")
+    db.commit()
+    return asset_to_out(_lookup_asset(db, asset.asset_id), alert_days=get_warranty_alert_days(db))
 
 
 @router.post("/{asset_ref}/status", response_model=AssetOut)
@@ -543,6 +704,7 @@ def update_asset_status(
     current_user: User = Depends(require_roles("ADMIN", "TECHNICIAN", "STORE_KEEPER")),
 ):
     asset = _lookup_asset(db, asset_ref)
+    prev_status = asset.status
 
     # Role-specific guardrails
     role = current_user.role.name.upper()
@@ -560,6 +722,22 @@ def update_asset_status(
 
     change_asset_status(db, asset, payload.new_status, current_user, payload.remarks)
 
+    if payload.new_status == "RETIRED":
+        asset.retirement_date = asset.retirement_date or date.today()
+        asset.retirement_reason = asset.retirement_reason or payload.remarks
+        asset.retirement_approved_by = current_user.id
+        create_service_event_record(
+            db,
+            asset=asset,
+            user=current_user,
+            event_type="DISPOSAL",
+            title="Asset Retired Lifecycle Record",
+            description=payload.remarks,
+            work_result="COMPLETED",
+            status_before=prev_status,
+            status_after="RETIRED",
+        )
+
     loc_name = asset.location.name if asset.location else "CMRL"
     log_audit(
         db,
@@ -572,7 +750,7 @@ def update_asset_status(
     )
     db.commit()
     ws_manager.broadcast_sync("ASSET_STATUS_CHANGED", {"asset_id": asset.asset_id, "status": payload.new_status})
-    return asset_to_out(_lookup_asset(db, asset.asset_id))
+    return asset_to_out(_lookup_asset(db, asset.asset_id), alert_days=get_warranty_alert_days(db))
 
 
 @router.get("/{asset_ref}/qr")

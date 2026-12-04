@@ -3,7 +3,10 @@ from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models.asset import Asset
+from app.models.budget import BudgetPlan
 from app.models.operations import AssetMovement, InventoryTransaction, MaintenanceTicket
+from app.models.service_history import ServiceEvent
+from app.models.spare_parts import SparePart, SpareStockTransaction
 
 
 def _extract_max_seq(values: list[str], prefix: str) -> int:
@@ -47,3 +50,34 @@ def generate_transaction_number(db: Session) -> str:
     ).all()
     next_seq = _extract_max_seq(list(existing), prefix) + 1
     return f"{prefix}{next_seq:04d}"
+
+
+def generate_service_number(db: Session) -> str:
+    prefix = "CMRL-SRV-"
+    existing = db.scalars(select(ServiceEvent.service_number).where(ServiceEvent.service_number.like(f"{prefix}%"))).all()
+    next_seq = _extract_max_seq(list(existing), prefix) + 1
+    return f"{prefix}{next_seq:04d}"
+
+
+def generate_spare_txn_number(db: Session) -> str:
+    prefix = "CMRL-SPT-"
+    existing = db.scalars(
+        select(SpareStockTransaction.transaction_number).where(SpareStockTransaction.transaction_number.like(f"{prefix}%"))
+    ).all()
+    next_seq = _extract_max_seq(list(existing), prefix) + 1
+    return f"{prefix}{next_seq:04d}"
+
+
+def generate_spare_sku(db: Session, category_code: str) -> str:
+    clean_code = category_code.strip().upper()
+    prefix = f"CMRL-SPR-{clean_code}-"
+    existing = db.scalars(select(SparePart.sku).where(SparePart.sku.like(f"{prefix}%"))).all()
+    next_seq = _extract_max_seq(list(existing), prefix) + 1
+    return f"{prefix}{next_seq:04d}"
+
+
+def generate_budget_code(db: Session, fiscal_year: int) -> str:
+    prefix = f"CMRL-BGT-{fiscal_year}-"
+    existing = db.scalars(select(BudgetPlan.budget_code).where(BudgetPlan.budget_code.like(f"{prefix}%"))).all()
+    next_seq = _extract_max_seq(list(existing), prefix) + 1
+    return f"{prefix}{next_seq:02d}"

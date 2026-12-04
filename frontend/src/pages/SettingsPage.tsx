@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
-import { BellRing, CheckCircle2, Database, RefreshCw, Save, ShieldAlert } from "lucide-react";
+import { BellRing, CheckCircle2, Database, RefreshCw, Save, ShieldAlert, ShieldCheck } from "lucide-react";
 import { api, getApiErrorMessage } from "@/api/client";
 import { Button, Card, Input, PageHeader } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
 import { useLive } from "@/context/LiveContext";
-import { formatDateTime } from "@/lib/utils";
+import { cn, formatDateTime } from "@/lib/utils";
 import type { SystemSetting } from "@/types";
 
 interface AuditEntry {
@@ -59,8 +59,11 @@ export function SettingsPage() {
 
   const handleRunAlertScan = async () => {
     await scanAlerts();
-    setSavedMsg("Alert scanner executed for overdue tickets, 30-day warranty expiry, and low spare stock.");
+    const days = formValues.warranty_alert_days || "30";
+    setSavedMsg(`Full alert scanner executed (warranty ${days}d window, overdue service/tickets, spare low-stock/reorder, budget & replacement thresholds).`);
   };
+
+  const currentWarrantyDays = formValues.warranty_alert_days || "30";
 
   return (
     <div className="space-y-6">
@@ -87,6 +90,47 @@ export function SettingsPage() {
 
       <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
         <Card className="p-5 lg:col-span-2">
+          <div className="mb-4 rounded-xl border border-sky-200 bg-sky-50/60 p-4 dark:border-sky-900 dark:bg-sky-950/20">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h4 className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-[#0066B3] dark:text-sky-300">
+                  <ShieldCheck className="h-4 w-4" /> Warranty Warning Period (Days)
+                </h4>
+                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-400">
+                  Configure active warranty alert window (30, 60, 90, or custom days). Retired/archived assets are automatically excluded.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-1.5">
+                {["30", "60", "90"].map((preset) => (
+                  <button
+                    key={preset}
+                    type="button"
+                    disabled={!isAdmin}
+                    onClick={() => setFormValues((prev) => ({ ...prev, warranty_alert_days: preset }))}
+                    className={cn(
+                      "rounded-lg border px-2.5 py-1 text-xs font-semibold transition-colors",
+                      currentWarrantyDays === preset
+                        ? "border-[#0066B3] bg-[#0066B3] text-white"
+                        : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100 dark:border-slate-700 dark:bg-slate-900 dark:text-slate-200"
+                    )}
+                  >
+                    {preset} Days
+                  </button>
+                ))}
+                <Input
+                  type="number"
+                  min={1}
+                  max={3650}
+                  disabled={!isAdmin}
+                  value={currentWarrantyDays}
+                  onChange={(e) => setFormValues((prev) => ({ ...prev, warranty_alert_days: e.target.value }))}
+                  className="h-7 w-20 text-xs"
+                  aria-label="Custom warranty alert days"
+                />
+              </div>
+            </div>
+          </div>
+
           <h3 className="mb-4 text-sm font-bold uppercase tracking-wider text-slate-500">
             Platform Configuration Parameters
           </h3>

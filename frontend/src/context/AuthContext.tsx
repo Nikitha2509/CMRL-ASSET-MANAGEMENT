@@ -5,22 +5,39 @@ import type { RoleName, User } from "@/types";
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  login: (username: string, password: string) => Promise<User>;
+  login: (username: string, password: string, expectedRole?: string, rememberMe?: boolean) => Promise<User>;
   logout: () => void;
   hasRole: (...roles: RoleName[]) => boolean;
 }
 
 const AuthContext = createContext<AuthContextValue | undefined>(undefined);
 
-export function AuthProvider({ children }: { children: React.ReactNode }) {
-  const [user, setUser] = useState<User | null>(() => {
-    const raw = localStorage.getItem("cmrl_itam_user");
-    try {
-      return raw ? (JSON.parse(raw) as User) : null;
-    } catch {
-      return null;
+const USER_KEY = "cmrl_itam_user";
+
+function readStoredUser(): User | null {
+  const raw = localStorage.getItem(USER_KEY) || sessionStorage.getItem(USER_KEY);
+  try {
+    return raw ? (JSON.parse(raw) as User) : null;
+  } catch {
+    return null;
+  }
+}
+
+function writeStoredUser(user: User | null, remember = true): void {
+  localStorage.removeItem(USER_KEY);
+  sessionStorage.removeItem(USER_KEY);
+  if (user) {
+    const serialized = JSON.stringify(user);
+    if (remember) {
+      localStorage.setItem(USER_KEY, serialized);
+    } else {
+      sessionStorage.setItem(USER_KEY, serialized);
     }
-  });
+  }
+}
+
+export function AuthProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(() => readStoredUser());
   const [loading, setLoading] = useState<boolean>(!!getAuthToken());
 
   useEffect(() => {
@@ -29,31 +46,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       setLoading(false);
       return;
     }
+    const isPersistent = !!localStorage.getItem("cmrl_itam_token");
     api
       .get<User>("/auth/me")
       .then((res) => {
         setUser(res.data);
-        localStorage.setItem("cmrl_itam_user", JSON.stringify(res.data));
+        writeStoredUser(res.data, isPersistent);
       })
       .catch(() => {
         setAuthToken(null);
-        localStorage.removeItem("cmrl_itam_user");
+        writeStoredUser(null);
         setUser(null);
       })
       .finally(() => setLoading(false));
   }, []);
 
-  const login = async (username: string, password: string): Promise<User> => {
-    const res = await api.post<{ access_token: string; user: User }>("/auth/login", { username, password });
-    setAuthToken(res.data.access_token);
-    localStorage.setItem("cmrl_itam_user", JSON.stringify(res.data.user));
+  const login = async (
+    username: string,
+    password: string,
+    expectedRole?: string,
+    rememberMe = true
+  ): Promise<User> => {
+    const res = await api.post<{ access_token: string; user: User }>("/auth/login", {
+      username,
+      password,
+      expected_role: expectedRole || undefined,
+    });
+    setAuthToken(res.data.access_token, rememberMe);
+    writeStoredUser(res.data.user, rememberMe);
     setUser(res.data.user);
     return res.data.user;
   };
 
   const logout = () => {
     setAuthToken(null);
-    localStorage.removeItem("cmrl_itam_user");
+    writeStoredUser(null);
     setUser(null);
   };
 

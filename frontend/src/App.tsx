@@ -7,15 +7,20 @@ import { ThemeProvider } from "@/context/ThemeContext";
 import { AddAssetPage } from "@/pages/AddAssetPage";
 import { AssetDetailPage } from "@/pages/AssetDetailPage";
 import { AssetsPage } from "@/pages/AssetsPage";
+import { BudgetsPage } from "@/pages/BudgetsPage";
 import { DashboardPage } from "@/pages/DashboardPage";
 import { InventoryPage } from "@/pages/InventoryPage";
+import { LifecyclePage } from "@/pages/LifecyclePage";
 import { LocationsPage } from "@/pages/LocationsPage";
 import { LoginPage } from "@/pages/LoginPage";
 import { MaintenancePage } from "@/pages/MaintenancePage";
 import { MovementsPage } from "@/pages/MovementsPage";
 import { QRScannerPage } from "@/pages/QRScannerPage";
+import { ReplacementPage } from "@/pages/ReplacementPage";
 import { ReportsPage } from "@/pages/ReportsPage";
+import { ServiceHistoryPage } from "@/pages/ServiceHistoryPage";
 import { SettingsPage } from "@/pages/SettingsPage";
+import { SparePartsPage } from "@/pages/SparePartsPage";
 import { UsersPage } from "@/pages/UsersPage";
 import type { RoleName } from "@/types";
 
@@ -65,10 +70,15 @@ export function App() {
                   }
                 />
                 <Route path="assets/:assetId" element={<AssetDetailPage />} />
+                <Route path="service-history" element={<ServiceHistoryPage />} />
+                <Route path="lifecycle" element={<LifecyclePage />} />
                 <Route path="scanner" element={<QRScannerPage />} />
                 <Route path="movements" element={<MovementsPage />} />
                 <Route path="maintenance" element={<MaintenancePage />} />
+                <Route path="spare-parts" element={<SparePartsPage />} />
                 <Route path="inventory" element={<InventoryPage />} />
+                <Route path="budgets" element={<BudgetsPage />} />
+                <Route path="replacement" element={<ReplacementPage />} />
                 <Route path="locations" element={<LocationsPage />} />
                 <Route path="reports" element={<ReportsPage />} />
                 <Route

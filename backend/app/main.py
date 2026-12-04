@@ -7,7 +7,24 @@ from fastapi.staticfiles import StaticFiles
 from sqlalchemy import inspect, text
 from sqlalchemy.orm import Session
 
-from app.api import assets, auth, dashboard, inventory, locations, movements, notifications, reports, settings as settings_api, tickets, users
+from app.api import (
+    assets,
+    auth,
+    budgets,
+    dashboard,
+    inventory,
+    lifecycle,
+    locations,
+    movements,
+    notifications,
+    replacement,
+    reports,
+    service_history,
+    settings as settings_api,
+    spare_parts,
+    tickets,
+    users,
+)
 from app.core.config import BASE_DIR, settings
 from app.core.database import Base, SessionLocal, engine, get_db, normalize_database_url
 from app.core.deps import get_user_from_token
@@ -70,6 +87,11 @@ app.include_router(reports.router)
 app.include_router(users.router)
 app.include_router(notifications.router)
 app.include_router(settings_api.router)
+app.include_router(service_history.router)
+app.include_router(spare_parts.router)
+app.include_router(lifecycle.router)
+app.include_router(budgets.router)
+app.include_router(replacement.router)
 
 
 @app.get("/api/health")

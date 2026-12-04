@@ -35,6 +35,26 @@ def login(payload: LoginRequest, request: Request, db: Session = Depends(get_db)
             detail="Account is disabled. Contact CMRL IT Administrator.",
         )
 
+    actual_role = user.role.name.upper() if user.role else ""
+    if payload.expected_role:
+        expected = payload.expected_role.strip().upper()
+        allowed_for_tab = {"VIEWER", "FINANCE"} if expected in {"USER", "VIEWER"} else {expected}
+        if actual_role not in allowed_for_tab:
+            log_audit(
+                db,
+                user=user,
+                action="LOGIN_ROLE_MISMATCH",
+                entity_type="USER",
+                entity_id=user.employee_id,
+                summary=f"Blocked login for {user.username}: tab '{expected}' does not match role '{actual_role}'",
+                ip_address=request.client.host if request.client else None,
+            )
+            db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail=f"Selected login tab ({expected.replace('_', ' ').title()}) does not match your assigned role ({actual_role.replace('_', ' ')}). Please switch to the correct role tab.",
+            )
+
     user.last_login_at = datetime.now(timezone.utc)
     log_audit(
         db,

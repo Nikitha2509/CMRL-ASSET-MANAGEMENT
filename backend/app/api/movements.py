@@ -88,8 +88,8 @@ def create_movement(
     current_user: User = Depends(require_roles("ADMIN", "STORE_KEEPER")),
 ):
     asset = _resolve_asset(db, payload.asset_code_or_id)
-    if asset.status == "RETIRED":
-        raise HTTPException(status_code=400, detail="Cannot transfer a RETIRED asset")
+    if asset.status == "RETIRED" or asset.lifecycle_stage in {"RETIRED", "DISPOSED", "LOST"}:
+        raise HTTPException(status_code=400, detail=f"Cannot transfer a {asset.lifecycle_stage or asset.status} asset")
 
     to_loc = db.query(Location).filter(Location.id == payload.to_location_id).first()
     if not to_loc:

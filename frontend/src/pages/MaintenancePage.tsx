@@ -12,8 +12,8 @@ import { api, getApiErrorMessage, resolveBackendUrl } from "@/api/client";
 import { PriorityBadge, TicketStatusBadge } from "@/components/StatusBadge";
 import { Button, Card, Input, Modal, PageHeader, Select, Textarea } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
-import { formatDateTime } from "@/lib/utils";
-import type { Asset, MaintenanceTicket } from "@/types";
+import { formatCurrencyINR, formatDateTime } from "@/lib/utils";
+import type { Asset, MaintenanceTicket, SparePart } from "@/types";
 
 interface TicketSummary {
   open_tickets: number;
@@ -56,8 +56,15 @@ export function MaintenancePage() {
   const [updTechId, setUpdTechId] = useState("");
   const [repairNotes, setRepairNotes] = useState("");
   const [spareParts, setSpareParts] = useState("");
+  const [laborCost, setLaborCost] = useState("0");
+  const [downtimeMins, setDowntimeMins] = useState("");
+  const [nextServiceDate, setNextServiceDate] = useState("");
   const [targetAssetStatus, setTargetAssetStatus] = useState("");
+  const [compatibleParts, setCompatibleParts] = useState<SparePart[]>([]);
+  const [selectedParts, setSelectedParts] = useState<{ spare_part_id: number; quantity: number }[]>([]);
+  const [ticketReservations, setTicketReservations] = useState<{ id: number; sku: string; part_name: string; quantity_reserved: number; quantity_issued: number; status: string }[]>([]);
   const [updErr, setUpdErr] = useState("");
+  const [updNotice, setUpdNotice] = useState("");
 
   const fetchTickets = useCallback(async () => {
     setLoading(true);
@@ -116,9 +123,27 @@ export function MaintenancePage() {
     }
   };
 
+  const loadTicketWorkspaceExtras = useCallback(async (t: MaintenanceTicket) => {
+    setUpdErr("");
+    setUpdNotice("");
+    setSelectedParts([]);
+    try {
+      const [compRes, resvRes] = await Promise.all([
+        api.get<SparePart[]>(`/spare-parts/compatible/${t.asset_id}`),
+        api.get(`/tickets/${t.ticket_number}/reservations`),
+      ]);
+      setCompatibleParts(compRes.data);
+      setTicketReservations(resvRes.data);
+    } catch {
+      setCompatibleParts([]);
+      setTicketReservations([]);
+    }
+  }, []);
+
   const handleAcceptTicket = async (tnum: string) => {
     const res = await api.post<MaintenanceTicket>(`/tickets/${tnum}/accept`);
     setActiveTicket(res.data);
+    loadTicketWorkspaceExtras(res.data);
     fetchTickets();
   };
 
@@ -126,20 +151,56 @@ export function MaintenancePage() {
     e.preventDefault();
     if (!activeTicket) return;
     setUpdErr("");
+    setUpdNotice("");
     try {
       const res = await api.post<MaintenanceTicket>(`/tickets/${activeTicket.ticket_number}/update`, {
         status: updStatus,
         assigned_to: updTechId ? Number(updTechId) : null,
         repair_notes: repairNotes,
         spare_parts_used: spareParts || null,
+        parts_used: selectedParts.length > 0 ? selectedParts : undefined,
+        labor_cost: Number(laborCost || 0),
+        downtime_minutes: downtimeMins ? Number(downtimeMins) : undefined,
+        next_service_date: nextServiceDate || null,
         asset_target_status: targetAssetStatus || null,
       });
       setActiveTicket(res.data);
       setRepairNotes("");
       setSpareParts("");
+      setLaborCost("0");
+      setDowntimeMins("");
+      setNextServiceDate("");
+      setSelectedParts([]);
+      setUpdNotice("Repair update saved and Service History + Spare Stock updated automatically.");
+      await loadTicketWorkspaceExtras(res.data);
       fetchTickets();
     } catch (err) {
       setUpdErr(getApiErrorMessage(err, "Failed to update repair ticket"));
+    }
+  };
+
+  const handleReserveSelectedParts = async () => {
+    if (!activeTicket || selectedParts.length === 0) return;
+    setUpdErr("");
+    try {
+      await api.post(`/tickets/${activeTicket.ticket_number}/reserve-parts`, selectedParts);
+      setSelectedParts([]);
+      setUpdNotice("Selected spare parts reserved for this repair ticket.");
+      await loadTicketWorkspaceExtras(activeTicket);
+    } catch (err) {
+      setUpdErr(getApiErrorMessage(err, "Failed to reserve parts"));
+    }
+  };
+
+  const handleReleaseReservedParts = async () => {
+    if (!activeTicket) return;
+    setUpdErr("");
+    try {
+      await api.post(`/tickets/${activeTicket.ticket_number}/return-parts`);
+      setUpdNotice("Released unused reserved parts back to available stock.");
+      await loadTicketWorkspaceExtras(activeTicket);
+    } catch (err) {
+      setUpdErr(getApiErrorMessage(err, "Failed to release reservations"));
     }
   };
 
@@ -291,6 +352,7 @@ export function MaintenancePage() {
                           setUpdStatus(t.status === "OPEN" ? "IN_PROGRESS" : t.status);
                           setUpdTechId(t.assigned_to ? String(t.assigned_to) : "");
                           setTargetAssetStatus("");
+                          loadTicketWorkspaceExtras(t);
                         }}
                       >
                         <Wrench className="h-3.5 w-3.5" /> Inspect
@@ -446,8 +508,36 @@ export function MaintenancePage() {
 
             {canRepair && activeTicket.status !== "CLOSED" && (
               <form onSubmit={handleUpdateTicket} className="space-y-3 border-t border-slate-200 pt-4 dark:border-slate-800">
-                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">Add Technician Repair Update</h4>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-xs font-bold uppercase tracking-wider text-slate-500">
+                    Technician Repair Workspace (Auto-links Service History &amp; Spare Stock)
+                  </h4>
+                  <Link to={`/assets/${activeTicket.asset_id}`} className="text-xs font-medium text-[#0066B3] hover:underline">
+                    Open Asset Service History &rarr;
+                  </Link>
+                </div>
                 {updErr && <div className="rounded bg-red-50 p-2 text-xs text-red-700">{updErr}</div>}
+                {updNotice && <div className="rounded bg-emerald-50 p-2 text-xs text-emerald-700">{updNotice}</div>}
+
+                {ticketReservations.length > 0 && (
+                  <div className="rounded-lg border border-sky-200 bg-sky-50/50 p-2.5 text-xs dark:border-sky-900 dark:bg-sky-950/20">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-[#0066B3] dark:text-sky-300">Reserved Spare Parts for Ticket</span>
+                      <button type="button" onClick={handleReleaseReservedParts} className="text-[11px] font-semibold text-amber-700 hover:underline">
+                        Release / Return Unused
+                      </button>
+                    </div>
+                    <div className="mt-1 space-y-1">
+                      {ticketReservations.map((r) => (
+                        <div key={r.id} className="flex justify-between text-[11px]">
+                          <span>{r.sku} — {r.part_name}</span>
+                          <span className="font-mono">Reserved: {r.quantity_reserved} | Issued: {r.quantity_issued} ({r.status})</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                   <div>
                     <label className="mb-1 block text-xs font-semibold">Ticket Status</label>
@@ -481,6 +571,22 @@ export function MaintenancePage() {
                     </Select>
                   </div>
                 </div>
+
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">Labor Cost (INR)</label>
+                    <Input type="number" min={0} step="0.01" value={laborCost} onChange={(e) => setLaborCost(e.target.value)} />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">Downtime (Minutes)</label>
+                    <Input type="number" min={0} value={downtimeMins} onChange={(e) => setDowntimeMins(e.target.value)} placeholder="Auto on resolve" />
+                  </div>
+                  <div>
+                    <label className="mb-1 block text-xs font-semibold">Next Service Date</label>
+                    <Input type="date" value={nextServiceDate} onChange={(e) => setNextServiceDate(e.target.value)} />
+                  </div>
+                </div>
+
                 <div>
                   <label className="mb-1 block text-xs font-semibold">Repair Notes *</label>
                   <Textarea
@@ -491,12 +597,73 @@ export function MaintenancePage() {
                     placeholder="Diagnostics, replacement actions, verification test..."
                   />
                 </div>
+
+                {/* Compatible Spare Parts Picker */}
+                <div className="rounded-lg border border-slate-200 p-3 dark:border-slate-800">
+                  <div className="mb-2 flex items-center justify-between">
+                    <span className="text-xs font-semibold">Select Spare Parts Used / Reserve from Store</span>
+                    <Link to="/spare-parts" className="text-[11px] font-medium text-[#0066B3] hover:underline">
+                      Browse Full Catalog
+                    </Link>
+                  </div>
+                  {compatibleParts.length === 0 ? (
+                    <p className="text-[11px] text-slate-400">No compatible spare parts catalogued yet.</p>
+                  ) : (
+                    <div className="max-h-32 space-y-1.5 overflow-y-auto">
+                      {compatibleParts.map((sp) => {
+                        const sel = selectedParts.find((x) => x.spare_part_id === sp.id);
+                        return (
+                          <div key={sp.id} className="flex items-center justify-between gap-2 rounded border border-slate-100 px-2 py-1 text-xs dark:border-slate-800">
+                            <div className="min-w-0 flex-1">
+                              <span className="font-mono font-semibold text-[#0066B3]">{sp.sku}</span>{" "}
+                              <span className="font-medium">{sp.name}</span>
+                              <span className="ml-2 text-[11px] text-slate-400">
+                                Avail: {sp.available_quantity} {sp.unit_of_measure} • {formatCurrencyINR(sp.unit_cost)}
+                              </span>
+                            </div>
+                            <Input
+                              type="number"
+                              min={0}
+                              max={sp.available_quantity}
+                              value={sel ? sel.quantity : 0}
+                              onChange={(e) => {
+                                const q = Math.max(0, Number(e.target.value || 0));
+                                setSelectedParts((prev) => {
+                                  const rest = prev.filter((x) => x.spare_part_id !== sp.id);
+                                  return q > 0 ? [...rest, { spare_part_id: sp.id, quantity: q }] : rest;
+                                });
+                              }}
+                              className="h-7 w-16 text-xs"
+                            />
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                  {selectedParts.length > 0 && (
+                    <div className="mt-2 flex items-center justify-between text-[11px]">
+                      <span className="font-semibold text-emerald-700 dark:text-emerald-300">
+                        Parts Cost:{" "}
+                        {formatCurrencyINR(
+                          selectedParts.reduce((sum, item) => {
+                            const sp = compatibleParts.find((p) => p.id === item.spare_part_id);
+                            return sum + (sp ? Number(sp.unit_cost) * item.quantity : 0);
+                          }, 0)
+                        )}
+                      </span>
+                      <Button type="button" size="sm" variant="outline" onClick={handleReserveSelectedParts}>
+                        Reserve Only (Hold for Ticket)
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
                 <div>
-                  <label className="mb-1 block text-xs font-semibold">Spare Parts Used (Optional)</label>
+                  <label className="mb-1 block text-xs font-semibold">Additional Parts Note (Optional)</label>
                   <Input
                     value={spareParts}
                     onChange={(e) => setSpareParts(e.target.value)}
-                    placeholder="e.g. Cisco PWR-C5-125WAC, 12V Battery Bank"
+                    placeholder="Auto-filled from selected spares or enter manual note..."
                   />
                 </div>
                 <div className="flex justify-end gap-2">

@@ -117,8 +117,11 @@ def issue_or_return_asset(
         audit_action = "ASSET_ISSUED"
         audit_summary = f"Asset issued | {target_loc.name}"
     else:
-        if asset.status == AssetStatus.RETIRED.value:
-            raise HTTPException(status_code=400, detail="RETIRED assets cannot be returned to active spare store")
+        if asset.status == AssetStatus.RETIRED.value or asset.lifecycle_stage in {"RETIRED", "DISPOSED", "LOST"}:
+            raise HTTPException(
+                status_code=400,
+                detail=f"{asset.lifecycle_stage or asset.status} assets cannot be returned to active spare store",
+            )
         asset.location_id = target_loc.id
         asset.assigned_to_name = None
         change_asset_status(

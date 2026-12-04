@@ -9,6 +9,8 @@ from app.core.deps import get_current_user
 from app.models.asset import Asset, AssetCategory, AuditLog
 from app.models.core import Location, User
 from app.models.operations import MaintenanceTicket
+from app.models.service_history import ServiceEvent
+from app.models.spare_parts import SparePart
 from app.schemas.dashboard import (
     ActivityTickerItem,
     DashboardCounters,
@@ -19,6 +21,8 @@ from app.schemas.dashboard import (
     StationNodeSummary,
     StationTicketMini,
 )
+from app.services.replacement import analyze_asset_replacement, get_replacement_rules
+from app.services.warranty import compute_warranty_state, get_warranty_alert_days
 
 router = APIRouter(prefix="/api/dashboard", tags=["Dashboard & Metro Monitor"])
 
@@ -28,6 +32,7 @@ def _compute_node_summary(
     loc_assets: list[Asset],
     loc_tickets: list[MaintenanceTicket],
     today: date,
+    alert_days: int = 30,
 ) -> StationNodeSummary:
     total = len(loc_assets)
     working = sum(1 for a in loc_assets if a.status == "WORKING")
@@ -38,10 +43,10 @@ def _compute_node_summary(
 
     open_tkts = [t for t in loc_tickets if t.status not in {"RESOLVED", "CLOSED"}]
     crit_tkts = [t for t in open_tkts if t.priority == "CRITICAL"]
-    exp_30d = sum(
+    exp_win = sum(
         1
         for a in loc_assets
-        if a.warranty_end is not None and a.status != "RETIRED" and a.warranty_end <= today + timedelta(days=30)
+        if a.warranty_end is not None and a.status != "RETIRED" and a.warranty_end <= today + timedelta(days=alert_days)
     )
 
     if total == 0:
@@ -72,7 +77,7 @@ def _compute_node_summary(
         retired_count=retired,
         open_tickets_count=len(open_tkts),
         critical_tickets_count=len(crit_tkts),
-        expiring_warranty_count=exp_30d,
+        expiring_warranty_count=exp_win,
         health_status=health,
         fault_density_pct=fault_density_pct,
     )
@@ -92,6 +97,7 @@ def get_network_monitor(
 ):
     today = date.today()
     now = datetime.now(timezone.utc)
+    alert_days = get_warranty_alert_days(db)
 
     locations = (
         db.query(Location)
@@ -146,7 +152,7 @@ def get_network_monitor(
     for loc in locations:
         loc_assets = assets_by_loc.get(loc.id, []) if loc.id in valid_loc_ids else []
         loc_tkts = tickets_by_loc.get(loc.id, []) if loc.id in valid_loc_ids else []
-        nodes.append(_compute_node_summary(loc, loc_assets, loc_tkts, today))
+        nodes.append(_compute_node_summary(loc, loc_assets, loc_tkts, today, alert_days=alert_days))
 
     # Global counters from scoped assets
     open_tickets_list = [
@@ -168,6 +174,33 @@ def get_network_monitor(
         store_by_cat[sa.category_id] = store_by_cat.get(sa.category_id, 0) + 1
     low_stock_cats = sum(1 for c in categories if store_by_cat.get(c.id, 0) <= c.low_stock_threshold)
 
+    w_counts = {"ACTIVE": 0, "EXPIRING": 0, "EXPIRED": 0, "MISSING": 0, "RETIRED": 0}
+    for a in scoped_assets:
+        ws, _ = compute_warranty_state(a, today=today, alert_days=alert_days)
+        w_counts[ws] = w_counts.get(ws, 0) + 1
+
+    # Service & replacement & spare parts dashboard metrics
+    all_service_events = db.query(ServiceEvent).filter(ServiceEvent.is_archived.is_(False)).all()
+    events_by_asset: dict[int, list[ServiceEvent]] = {}
+    overdue_service_count = 0
+    for se in all_service_events:
+        events_by_asset.setdefault(se.asset_id, []).append(se)
+        if se.next_service_date and se.next_service_date < today:
+            overdue_service_count += 1
+
+    repl_rules = get_replacement_rules(db)
+    high_priority_repl = 0
+    for a in scoped_assets:
+        if a.status == "RETIRED":
+            continue
+        res = analyze_asset_replacement(a, events_by_asset.get(a.id, []), repl_rules, alert_days=alert_days, today=today)
+        if res["priority"] in {"CRITICAL", "HIGH"}:
+            high_priority_repl += 1
+
+    low_stock_spares = sum(
+        1 for sp in db.query(SparePart).filter(SparePart.is_active.is_(True)).all() if sp.available_quantity <= sp.minimum_stock
+    )
+
     counters = DashboardCounters(
         total_assets=len(scoped_assets),
         working=sum(1 for a in scoped_assets if a.status == "WORKING"),
@@ -177,12 +210,16 @@ def get_network_monitor(
         retired=sum(1 for a in scoped_assets if a.status == "RETIRED"),
         open_tickets=len(open_tickets_list),
         overdue_tickets=overdue_count,
-        expiring_warranty_30d=sum(
-            1
-            for a in scoped_assets
-            if a.warranty_end is not None and a.status != "RETIRED" and a.warranty_end <= today + timedelta(days=30)
-        ),
+        expiring_warranty_30d=w_counts["EXPIRING"] + w_counts["EXPIRED"],
         low_stock_categories=low_stock_cats,
+        warranty_alert_days=alert_days,
+        expiring_warranty_count=w_counts["EXPIRING"],
+        expired_warranty_count=w_counts["EXPIRED"],
+        active_warranty_count=w_counts["ACTIVE"],
+        missing_warranty_count=w_counts["MISSING"],
+        high_priority_replacements=high_priority_repl,
+        overdue_service_count=overdue_service_count,
+        low_stock_spare_parts=low_stock_spares,
     )
 
     # Recent activity ticker from real audit_logs

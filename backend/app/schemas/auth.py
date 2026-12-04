@@ -5,6 +5,7 @@ from pydantic import BaseModel, ConfigDict, Field
 class LoginRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=150)
     password: str = Field(..., min_length=4, max_length=128)
+    expected_role: str | None = Field(default=None, max_length=40)
 
 
 class RoleSummary(BaseModel):

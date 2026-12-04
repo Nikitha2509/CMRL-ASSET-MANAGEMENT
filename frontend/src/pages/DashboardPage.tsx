@@ -9,8 +9,10 @@ import {
   Filter,
   Package,
   Radio,
+  RefreshCcwDot,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   Wrench,
 } from "lucide-react";
 import { api } from "@/api/client";
@@ -370,9 +372,11 @@ export function DashboardPage() {
               className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs hover:border-[#0066B3] dark:border-slate-800 dark:bg-slate-950"
             >
               <span className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
-                <ShieldAlert className="h-4 w-4 text-red-600" /> Warranties Expiring &le; 30d
+                <ShieldAlert className="h-4 w-4 text-red-600" /> Warranties Alert (&le; {c.warranty_alert_days ?? 30}d / Expired)
               </span>
-              <span className="font-mono text-sm font-bold text-red-600">{c.expiring_warranty_30d}</span>
+              <span className="font-mono text-sm font-bold text-red-600">
+                {c.expiring_warranty_count ?? c.expiring_warranty_30d} exp / {c.expired_warranty_count ?? 0} expired
+              </span>
             </Link>
 
             <Link
@@ -380,9 +384,50 @@ export function DashboardPage() {
               className="flex items-center justify-between rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs hover:border-[#0066B3] dark:border-slate-800 dark:bg-slate-950"
             >
               <span className="flex items-center gap-2 font-medium text-slate-700 dark:text-slate-300">
-                <Package className="h-4 w-4 text-[#0066B3]" /> Low-Stock Store Categories
+                <Package className="h-4 w-4 text-[#0066B3]" /> Low-Stock Store / Spares
               </span>
-              <span className="font-mono text-sm font-bold text-amber-600">{c.low_stock_categories}</span>
+              <span className="font-mono text-sm font-bold text-amber-600">
+                {c.low_stock_categories} cat / {c.low_stock_spare_parts ?? 0} spares
+              </span>
+            </Link>
+          </div>
+        )}
+
+        {/* Warranty, Service & Replacement Executive Strip */}
+        {c && (
+          <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
+            <Link
+              to="/assets"
+              className="flex items-center justify-between rounded-lg border border-emerald-200/80 bg-emerald-50/40 px-3.5 py-2.5 text-xs hover:border-emerald-400 dark:border-emerald-900/60 dark:bg-emerald-950/20"
+            >
+              <span className="flex items-center gap-2 font-medium text-emerald-800 dark:text-emerald-300">
+                <ShieldCheck className="h-4 w-4" /> Warranty Coverage Overview
+              </span>
+              <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300">
+                {c.active_warranty_count ?? 0} active • {c.missing_warranty_count ?? 0} missing
+              </span>
+            </Link>
+            <Link
+              to="/service-history"
+              className="flex items-center justify-between rounded-lg border border-amber-200/80 bg-amber-50/40 px-3.5 py-2.5 text-xs hover:border-amber-400 dark:border-amber-900/60 dark:bg-amber-950/20"
+            >
+              <span className="flex items-center gap-2 font-medium text-amber-800 dark:text-amber-300">
+                <Wrench className="h-4 w-4" /> Overdue Inspections / Service
+              </span>
+              <span className="font-mono font-bold text-amber-700 dark:text-amber-300">
+                {c.overdue_service_count ?? 0} overdue
+              </span>
+            </Link>
+            <Link
+              to="/replacement"
+              className="flex items-center justify-between rounded-lg border border-rose-200/80 bg-rose-50/40 px-3.5 py-2.5 text-xs hover:border-rose-400 dark:border-rose-900/60 dark:bg-rose-950/20"
+            >
+              <span className="flex items-center gap-2 font-medium text-rose-800 dark:text-rose-300">
+                <RefreshCcwDot className="h-4 w-4" /> High-Priority Replacements
+              </span>
+              <span className="font-mono font-bold text-rose-700 dark:text-rose-300">
+                {c.high_priority_replacements ?? 0} candidates
+              </span>
             </Link>
           </div>
         )}

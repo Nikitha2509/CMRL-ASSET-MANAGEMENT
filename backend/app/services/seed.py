@@ -5,9 +5,12 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.core.security import hash_password
-from app.models.asset import Asset, AssetCategory, AuditLog, Notification, StatusHistory
+from app.models.asset import Asset, AssetCategory, AssetLifecycleEvent, AuditLog, Notification, StatusHistory
+from app.models.budget import BudgetLineItem, BudgetPlan
 from app.models.core import Department, Location, Role, SystemSetting, User, Vendor
 from app.models.operations import AssetMovement, InventoryTransaction, MaintenanceTicket, MaintenanceUpdate
+from app.models.service_history import ServiceEvent, ServiceEventPart
+from app.models.spare_parts import SpareCategory, SparePart, SpareStockTransaction
 from app.services.qr_service import build_qr_payload, ensure_asset_qr_file
 
 
@@ -24,6 +27,7 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
         ("ADMIN", "System Administrator with full access across CMRL Nandanam HQ ITAM", {"all": True}),
         ("TECHNICIAN", "IT Maintenance Technician handling fault tickets and repairs", {"tickets": True, "repair": True}),
         ("STORE_KEEPER", "HQ Central IT Store Keeper managing inventory, stock-in, issue & returns", {"store": True, "movements": True}),
+        ("FINANCE", "Finance & Procurement Officer managing budgets, forecasts, and replacement capex", {"budgets": True, "replacement": True}),
         ("VIEWER", "Management / Viewer with read-only dashboard and reports access", {"readonly": True}),
     ]
     roles: dict[str, Role] = {}
@@ -153,8 +157,17 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
     setting_defs = [
         ("organization_name", "CMRL Head Office (MetroS, Nandanam) - ITAM Prototype", "GENERAL", "Organization display header"),
         ("warranty_alert_days", "30", "ALERTS", "Days before warranty expiry to trigger alert"),
+        ("warranty_warning_tiers", "30,60,90", "ALERTS", "Comma-separated warning period tiers in days (e.g. 30,60,90)"),
         ("ticket_sla_hours_critical", "4", "MAINTENANCE", "SLA hours for CRITICAL fault tickets"),
         ("ticket_sla_hours_standard", "48", "MAINTENANCE", "SLA hours for standard fault tickets"),
+        ("replacement_max_repair_cost_ratio_pct", "60", "REPLACEMENT", "Max accumulated repair cost % of replacement cost"),
+        ("replacement_annual_repair_threshold_pct", "35", "REPLACEMENT", "Max 12-month repair cost % of replacement cost"),
+        ("replacement_max_unplanned_repairs", "4", "REPLACEMENT", "Max unplanned repairs before replacement review"),
+        ("replacement_max_downtime_hours", "72", "REPLACEMENT", "Max cumulative downtime hours before replacement review"),
+        ("replacement_useful_life_years_default", "5", "REPLACEMENT", "Default IT asset useful life in years"),
+        ("replacement_cost_inflation_pct", "8", "REPLACEMENT", "Annual hardware replacement cost escalation %"),
+        ("high_cost_maintenance_alert_inr", "25000", "ALERTS", "Single service event cost threshold (INR) for alert"),
+        ("budget_alert_threshold_pct", "85", "ALERTS", "Budget utilization % threshold for alert"),
         ("enable_email_notifications", "false", "NOTIFICATIONS", "External email relay toggle (disabled in local mode)"),
         ("enable_sms_notifications", "false", "NOTIFICATIONS", "External SMS gateway toggle (disabled in local mode)"),
     ]
@@ -243,6 +256,7 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
         w_end = today + timedelta(days=w_days)
         qr_img_url = ensure_asset_qr_file(aid, cat_code)
 
+        lc_stage = "DAMAGED" if status_val == "NOT_WORKING" else status_val
         asset = Asset(
             asset_id=aid,
             name=name,
@@ -254,11 +268,26 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
             purchase_cost=Decimal(str(cost)),
             warranty_start=w_start,
             warranty_end=w_end,
+            warranty_provider=vendors[vnd_code].name,
+            warranty_type="OEM_ONSITE" if cost >= 100000 else "CARRY_IN",
+            warranty_coverage="Hardware parts, labor & next-business-day support",
+            warranty_contact=f"{vendors[vnd_code].contact_person} ({vendors[vnd_code].phone})",
             vendor_id=vendors[vnd_code].id,
             location_id=locs[loc_code].id,
             department_id=depts[dept_code].id,
             assigned_to_name=assigned_to,
             status=status_val,
+            lifecycle_stage=lc_stage,
+            procurement_request_date=p_date - timedelta(days=14),
+            purchase_order_ref=f"CMRL-PO-{p_date.year}-{seq:03d}",
+            requisition_number=f"REQ-HQ-{cat_code}-{seq:03d}",
+            received_date=p_date,
+            receiving_inspector="Lakshmi Narayanan",
+            commissioning_date=p_date + timedelta(days=2) if status_val != "IN_STORE" else None,
+            deployment_date=p_date + timedelta(days=3) if status_val in {"WORKING", "NOT_WORKING", "UNDER_REPAIR"} else None,
+            retirement_date=(today - timedelta(days=15)) if status_val == "RETIRED" else None,
+            retirement_reason="End-of-life decommissioned and marked for HQ e-waste disposal" if status_val == "RETIRED" else None,
+            retirement_approved_by=users["admin"].id if status_val == "RETIRED" else None,
             description=f"{mfg} {model} deployed for CMRL Nandanam HQ {depts[dept_code].name} at {locs[loc_code].name}.",
             remarks="Demo seed record for Nandanam HQ ITAM prototype",
             qr_code_data=build_qr_payload(aid),
@@ -269,6 +298,56 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
         db.add(asset)
         db.flush()
         assets[aid] = asset
+
+        # Build realistic Asset Journey & Lifecycle history
+        reg_time = now - timedelta(days=min(days_ago, 120), hours=4)
+        db.add(
+            AssetLifecycleEvent(
+                asset_id=asset.id,
+                previous_stage=None,
+                new_stage="RECEIVED",
+                location_id=locs["HQ-2F-STR"].id,
+                location_name=locs["HQ-2F-STR"].name,
+                actor_id=users["store"].id,
+                actor_name=users["store"].full_name,
+                approved_by_id=users["store"].id,
+                approved_by_name=users["store"].full_name,
+                approval_status="COMPLETED",
+                reference_number=asset.purchase_order_ref,
+                remarks="Received & inspected at 2F Central IT Store",
+                event_at=reg_time - timedelta(hours=2),
+            )
+        )
+        db.add(
+            AssetLifecycleEvent(
+                asset_id=asset.id,
+                previous_stage="RECEIVED",
+                new_stage="IN_STORE",
+                location_id=locs["HQ-2F-STR"].id,
+                location_name=locs["HQ-2F-STR"].name,
+                actor_id=users["store"].id,
+                actor_name=users["store"].full_name,
+                approval_status="COMPLETED",
+                remarks="Registered into CMRL Nandanam HQ Central IT Store",
+                event_at=reg_time,
+            )
+        )
+        if lc_stage != "IN_STORE":
+            db.add(
+                AssetLifecycleEvent(
+                    asset_id=asset.id,
+                    previous_stage="IN_STORE",
+                    new_stage=lc_stage,
+                    location_id=locs[loc_code].id,
+                    location_name=locs[loc_code].name,
+                    custodian_name=assigned_to,
+                    actor_id=users["admin"].id,
+                    actor_name=users["admin"].full_name,
+                    approval_status="COMPLETED",
+                    remarks=f"Deployed and active in stage {lc_stage} at {locs[loc_code].name}",
+                    event_at=reg_time + timedelta(days=2),
+                )
+            )
 
         # Build realistic Asset Journey history
         reg_time = now - timedelta(days=min(days_ago, 120), hours=4)
@@ -497,6 +576,193 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
                     created_at=now - timedelta(hours=hrs_ago),
                 )
             )
+
+    # 14. Spare Categories, Spare Parts & Initial Transactions
+    spare_cat_defs = [
+        ("SC-PWR", "Power Supplies & Batteries", "PSU modules, UPS VRLA battery packs, adapters"),
+        ("SC-NET", "Networking & Optics", "SFP+ transceivers, PoE injectors, Cat6A patch cords"),
+        ("SC-STR", "Storage & Memory", "Enterprise NVMe/SATA drives, DDR5/DDR4 ECC RAM"),
+        ("SC-DISP", "Displays & Peripherals", "LCD panels, thermal printheads, cables"),
+    ]
+    spare_cats: dict[str, SpareCategory] = {}
+    for code, name, desc in spare_cat_defs:
+        sc = db.query(SpareCategory).filter(SpareCategory.code == code).first()
+        if not sc:
+            sc = SpareCategory(code=code, name=name, description=desc)
+            db.add(sc)
+            db.flush()
+        spare_cats[code] = sc
+
+    spare_part_defs = [
+        ("CMRL-SPR-PWR-0001", "BC-SPR-1001", "Cisco 125WAC Hot-Swap PoE PSU", "SC-PWR", "Cisco", "PWR-C5-125WAC", "PCS", 18500, 3, 0, 2, 4, "VND-CIS", "Bin A-01", ["SW"], ["Catalyst 9200L-24P", "Catalyst 9200L-48P"]),
+        ("CMRL-SPR-PWR-0002", "BC-SPR-1002", "APC Smart-UPS 12V 9Ah Battery Cartridge", "SC-PWR", "APC", "APCRBC140", "SET", 14200, 2, 0, 2, 5, "VND-APC", "Bin A-04", ["UPS"], ["Smart-UPS SRT 5kVA", "Smart-UPS SRT 6kVA"]),
+        ("CMRL-SPR-NET-0001", "BC-SPR-2001", "10GBASE-SR SFP+ Optical Transceiver", "SC-NET", "Cisco", "SFP-10G-SR-S", "PCS", 7800, 8, 1, 3, 6, "VND-CIS", "Bin B-02", ["SW", "SRV"], ["Catalyst 9300-48P", "ProLiant DL380 Gen11"]),
+        ("CMRL-SPR-STR-0001", "BC-SPR-3001", "1.92TB Enterprise SAS/SATA SSD", "SC-STR", "HPE", "P40499-B21", "PCS", 26500, 1, 0, 2, 4, "VND-HPE", "Bin C-01", ["SRV", "CCTV"], ["ProLiant DL380 Gen11", "PowerEdge R550", "DS-9664NI-M8"]),
+        ("CMRL-SPR-STR-0002", "BC-SPR-3002", "512GB M.2 NVMe Gen4 Workstation SSD", "SC-STR", "Dell", "SNP22512G", "PCS", 5400, 6, 0, 2, 5, "VND-DEL", "Bin C-05", ["LAP", "PC"], ["OptiPlex 7010", "Latitude 5440", "Latitude 7440"]),
+        ("CMRL-SPR-DISP-0001", "BC-SPR-4001", "HP Thermal Printhead & Cutter Kit", "SC-DISP", "HP", "T88-KIT-01", "SET", 6800, 2, 0, 1, 3, "VND-HPE", "Bin D-03", ["PRN"], ["Engage Thermal T88"]),
+    ]
+    spare_parts: dict[str, SparePart] = {}
+    for sku, bcode, pname, sccode, mfg, pno, uom, ucost, qoh, qres, min_s, reord, vnd_code, sbin, comp_cats, comp_mods in spare_part_defs:
+        sp = db.query(SparePart).filter(SparePart.sku == sku).first()
+        if not sp:
+            sp = SparePart(
+                sku=sku,
+                barcode=bcode,
+                name=pname,
+                spare_category_id=spare_cats[sccode].id,
+                manufacturer=mfg,
+                part_number=pno,
+                unit_of_measure=uom,
+                unit_cost=Decimal(str(ucost)),
+                quantity_on_hand=qoh,
+                reserved_quantity=qres,
+                minimum_stock=min_s,
+                maximum_stock=20,
+                reorder_quantity=reord,
+                preferred_vendor_id=vendors[vnd_code].id,
+                location_id=locs["HQ-2F-STR"].id,
+                storage_location="2F — HQ Central IT Store",
+                shelf_bin=sbin,
+                compatible_categories=comp_cats,
+                compatible_models=comp_mods,
+                created_by=users["store"].id,
+            )
+            db.add(sp)
+            db.flush()
+            db.add(
+                SpareStockTransaction(
+                    transaction_number=f"CMRL-SPT-{len(spare_parts) + 1:04d}",
+                    spare_part_id=sp.id,
+                    transaction_type="STOCK_IN",
+                    quantity=qoh,
+                    quantity_before=0,
+                    quantity_after=qoh,
+                    reserved_before=0,
+                    reserved_after=qres,
+                    unit_cost=Decimal(str(ucost)),
+                    total_cost=Decimal(str(ucost * qoh)),
+                    to_location_id=locs["HQ-2F-STR"].id,
+                    approval_status="COMPLETED",
+                    performed_by=users["store"].id,
+                    approved_by=users["admin"].id,
+                    remarks="Initial spare parts inventory seed balance",
+                    created_at=now - timedelta(days=30),
+                )
+            )
+        spare_parts[sku] = sp
+
+    # 15. Service History Events (inspections, preventive maintenance, repairs, warranty claims, calibration)
+    if db.query(func.count(ServiceEvent.id)).scalar() == 0:
+        srv_specs = [
+            ("CMRL-SRV-0001", "CMRL-IT-SRV-0001", "PREVENTIVE_MAINTENANCE", "Quarterly Server Rack & Firmware Audit", "Completed BIOS, iLO, and RAID controller health check in B1 Data Centre.", "All drives nominal; PSU redundancy verified", "Updated firmware bundle & cleaned intake filters", 90, "COMPLETED", "tech", "VND-HPE", 2500, 0, 45, "WORKING", "WORKING", False, 25),
+            ("CMRL-SRV-0002", "CMRL-IT-UPS-0003", "REPAIR", "UPS Battery Bank Replacement & Load Test", "Emergency battery pack replacement after hold-time fault.", "2 cells degraded below 10.5V", "Replaced battery cartridge & ran 15-min load test", -5, "COMPLETED", "tech2", "VND-APC", 3500, 14200, 240, "NOT_WORKING", "WORKING", True, 40),
+            ("CMRL-SRV-0003", "CMRL-IT-UPS-0003", "INSPECTION", "Follow-up Thermal & Inverter Inspection", "Unplanned thermal trip inspection on GF Lobby 5kVA UPS.", "Inverter MOSFET board overheating under peak load", "Scheduled OEM warranty/replacement assessment", 5, "PARTIAL", "tech", "VND-APC", 4000, 18000, 600, "WORKING", "NOT_WORKING", True, 6),
+            ("CMRL-SRV-0004", "CMRL-IT-SW-0002", "WARRANTY_CLAIM", "Cisco PoE Board Diagnostics & RMA Claim", "Diagnosed failed PoE bank on 3F Finance switch.", "PoE controller ASIC fault", "Opened OEM RMA case RMA-CIS-8821", 10, "PENDING", "tech", "VND-CIS", 1800, 0, 180, "NOT_WORKING", "NOT_WORKING", True, 3),
+            ("CMRL-SRV-0005", "CMRL-IT-CCTV-0001", "COMPONENT_REPLACEMENT", "4F NOC NVR Drive #4 Replacement", "Replaced failing 8TB surveillance drive and verified RAID rebuild.", "SMART reallocated sector threshold exceeded", "Installed hot-swap enterprise drive & verified 30-day archive", 60, "COMPLETED", "tech", "VND-HIK", 2200, 26500, 120, "UNDER_REPAIR", "WORKING", True, 20),
+            ("CMRL-SRV-0006", "CMRL-IT-PC-0001", "CALIBRATION", "5F Boardroom AV & Display Calibration", "Calibrated dual 4K display matrix and applied baseline OS patches.", "Color profile drift resolved", "Applied CMRL baseline patch bundle & calibrated displays", 120, "COMPLETED", "tech", None, 1500, 0, 90, "WORKING", "WORKING", False, 44),
+            ("CMRL-SRV-0007", "CMRL-IT-PRN-0005", "DISPOSAL", "Plotter End-of-Life Decommissioning", "Decommissioned legacy A0 engineering plotter.", "Obsolete printhead & mainboard unavailable", "Moved to 2F e-waste staging area", None, "COMPLETED", "admin", "VND-HPE", 0, 0, 0, "WORKING", "RETIRED", False, 15),
+        ]
+        for snum, aid, etype, title, desc, findings, actions, next_d_offset, res, tech_u, vnd_code, lcost, pcost, dt_min, sb, sa, unpl, d_ago in srv_specs:
+            asset = assets[aid]
+            ev_ts = now - timedelta(days=d_ago)
+            se = ServiceEvent(
+                service_number=snum,
+                asset_id=asset.id,
+                event_type=etype,
+                event_timestamp=ev_ts,
+                title=title,
+                description=desc,
+                findings=findings,
+                actions_performed=actions,
+                next_service_date=(today + timedelta(days=next_d_offset)) if next_d_offset is not None else None,
+                work_result=res,
+                technician_id=users[tech_u].id,
+                vendor_id=vendors[vnd_code].id if vnd_code else None,
+                service_provider=vendors[vnd_code].name if vnd_code else "Internal CMRL IT Support",
+                labor_cost=Decimal(str(lcost)),
+                parts_cost=Decimal(str(pcost)),
+                total_cost=Decimal(str(lcost + pcost)),
+                downtime_start=ev_ts - timedelta(minutes=dt_min) if dt_min else None,
+                downtime_end=ev_ts if dt_min else None,
+                downtime_minutes=dt_min,
+                status_before=sb,
+                status_after=sa,
+                is_unplanned=unpl,
+                created_by=users[tech_u].id,
+                updated_by=users[tech_u].id,
+            )
+            db.add(se)
+            db.flush()
+            if pcost == 26500:
+                sp = spare_parts["CMRL-SPR-STR-0001"]
+                db.add(
+                    ServiceEventPart(
+                        service_event_id=se.id,
+                        spare_part_id=sp.id,
+                        part_name=sp.name,
+                        part_number=sp.part_number,
+                        quantity=1,
+                        unit_cost=Decimal("26500"),
+                        total_cost=Decimal("26500"),
+                    )
+                )
+
+    # 16. Budget Plans & Line Items
+    if db.query(func.count(BudgetPlan.id)).scalar() == 0:
+        fy = today.year
+        annual = BudgetPlan(
+            budget_code=f"CMRL-BGT-{fy}-01",
+            title=f"Nandanam HQ Annual IT Capex & Opex Budget FY {fy}",
+            fiscal_year=fy,
+            period_type="ANNUAL",
+            version=1,
+            status="APPROVED",
+            planned_procurement_budget=Decimal("1850000.00"),
+            maintenance_budget=Decimal("420000.00"),
+            replacement_budget=Decimal("950000.00"),
+            spare_parts_budget=Decimal("280000.00"),
+            warranty_renewal_budget=Decimal("240000.00"),
+            inflation_rate_pct=Decimal("6.50"),
+            growth_rate_pct=Decimal("3.00"),
+            approved_budget_total=Decimal("3740000.00"),
+            assumptions={"currency": "INR", "warranty_renewal_pct": 12, "contingency_pct": 5},
+            notes="Approved annual IT infrastructure budget for CMRL MetroS Head Office",
+            created_by=users["admin"].id,
+            approved_by=users["admin"].id,
+            approved_at=now - timedelta(days=20),
+        )
+        db.add(annual)
+        db.flush()
+        db.add_all([
+            BudgetLineItem(budget_plan_id=annual.id, item_type="PROCUREMENT", department_id=depts["IT"].id, category_id=cats["LAP"].id, description="New staff corporate laptops (10 units)", planned_quantity=10, unit_cost=Decimal("95000"), planned_amount=Decimal("950000"), fiscal_quarter=2),
+            BudgetLineItem(budget_plan_id=annual.id, item_type="REPLACEMENT", department_id=depts["IT"].id, category_id=cats["UPS"].id, description="EOL UPS & Switch replacement reserve", planned_quantity=3, unit_cost=Decimal("200000"), planned_amount=Decimal("600000"), fiscal_quarter=3),
+            BudgetLineItem(budget_plan_id=annual.id, item_type="MAINTENANCE", department_id=depts["TEL"].id, category_id=cats["CCTV"].id, description="NOC & Data Centre AMC / repair labor", planned_quantity=1, unit_cost=Decimal("240000"), planned_amount=Decimal("240000"), fiscal_quarter=1),
+            BudgetLineItem(budget_plan_id=annual.id, item_type="SPARE_PARTS", department_id=depts["IT"].id, description="Central store spare PSU, SSD & battery buffer", planned_quantity=1, unit_cost=Decimal("280000"), planned_amount=Decimal("280000"), fiscal_quarter=1),
+        ])
+
+        q_num = ((today.month - 1) // 3) + 1
+        q_plan = BudgetPlan(
+            budget_code=f"CMRL-BGT-{fy}-02",
+            title=f"IT Department Q{q_num} FY {fy} Operational Forecast",
+            fiscal_year=fy,
+            period_type="QUARTERLY",
+            quarter=q_num,
+            version=1,
+            status="SUBMITTED",
+            department_id=depts["IT"].id,
+            planned_procurement_budget=Decimal("450000.00"),
+            maintenance_budget=Decimal("125000.00"),
+            replacement_budget=Decimal("275000.00"),
+            spare_parts_budget=Decimal("95000.00"),
+            warranty_renewal_budget=Decimal("65000.00"),
+            inflation_rate_pct=Decimal("6.00"),
+            growth_rate_pct=Decimal("2.00"),
+            approved_budget_total=Decimal("1010000.00"),
+            assumptions={"currency": "INR", "emergency_buffer_pct": 10},
+            notes="Quarterly operational & replacement forecast for IT wing",
+            created_by=users["admin"].id,
+        )
+        db.add(q_plan)
 
     db.commit()
     return True

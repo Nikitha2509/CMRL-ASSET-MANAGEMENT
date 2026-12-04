@@ -6,6 +6,9 @@ import {
   BarChart3,
   Bell,
   Box,
+  ClipboardList,
+  Cog,
+  GitBranch,
   LayoutDashboard,
   LogOut,
   MapPin,
@@ -13,10 +16,12 @@ import {
   Moon,
   PlusCircle,
   QrCode,
+  RefreshCcwDot,
   Search,
   Settings,
   ShieldCheck,
   Sun,
+  TrendingUp,
   Users,
   Wifi,
   WifiOff,
@@ -42,10 +47,15 @@ const NAV_ITEMS: NavItem[] = [
   { label: "Dashboard", to: "/dashboard", icon: LayoutDashboard },
   { label: "Asset Management", to: "/assets", icon: Box },
   { label: "Add New Asset", to: "/assets/new", icon: PlusCircle, roles: ["ADMIN", "STORE_KEEPER"] },
+  { label: "Service History", to: "/service-history", icon: ClipboardList },
+  { label: "Lifecycle / Disposal", to: "/lifecycle", icon: GitBranch },
   { label: "QR Scanner", to: "/scanner", icon: QrCode },
   { label: "Asset Movement", to: "/movements", icon: ArrowLeftRight },
   { label: "Fault & Maintenance", to: "/maintenance", icon: Wrench },
+  { label: "Spare Parts", to: "/spare-parts", icon: Cog },
   { label: "Inventory / Store", to: "/inventory", icon: Activity },
+  { label: "Budget Forecasting", to: "/budgets", icon: TrendingUp },
+  { label: "Replacement Analysis", to: "/replacement", icon: RefreshCcwDot },
   { label: "Locations", to: "/locations", icon: MapPin },
   { label: "Reports & Analytics", to: "/reports", icon: BarChart3 },
   { label: "User Management", to: "/users", icon: Users, roles: ["ADMIN"] },
@@ -336,7 +346,25 @@ export function AppLayout() {
                       notifications.slice(0, 12).map((n) => (
                         <div
                           key={n.id}
-                          onClick={() => markRead(n.id)}
+                          onClick={async () => {
+                            await markRead(n.id);
+                            setNotifOpen(false);
+                            if (n.entity_type === "ASSET" && n.entity_id) {
+                              navigate(`/assets/${n.entity_id}`);
+                            } else if (n.entity_type === "TICKET") {
+                              navigate("/maintenance");
+                            } else if (n.entity_type === "SPARE_PART") {
+                              navigate("/spare-parts");
+                            } else if (n.entity_type === "BUDGET") {
+                              navigate("/budgets");
+                            } else if (n.entity_type === "MOVEMENT") {
+                              navigate("/movements");
+                            } else if (n.entity_type === "INVENTORY" || n.entity_type === "CATEGORY") {
+                              navigate("/inventory");
+                            } else if (n.entity_type === "REPORT") {
+                              navigate("/reports");
+                            }
+                          }}
                           className={cn(
                             "cursor-pointer px-4 py-3 text-xs transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50",
                             !n.is_read && "bg-sky-50/50 dark:bg-sky-950/20"

@@ -9,11 +9,12 @@ import {
   Plus,
   QrCode,
   Search,
+  Trash2,
 } from "lucide-react";
-import { api, downloadAuthorizedFile } from "@/api/client";
+import { api, downloadAuthorizedFile, getApiErrorMessage } from "@/api/client";
 import { QRLabelModal } from "@/components/QRLabelModal";
-import { AssetStatusBadge } from "@/components/StatusBadge";
-import { Button, Card, Input, PageHeader, Select } from "@/components/ui";
+import { AssetStatusBadge, LifecycleStageBadge, WarrantyBadge } from "@/components/StatusBadge";
+import { Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
 import { formatDate } from "@/lib/utils";
 import type { Asset, AssetListResponse, Category, Location } from "@/types";
@@ -21,6 +22,7 @@ import type { Asset, AssetListResponse, Category, Location } from "@/types";
 export function AssetsPage() {
   const { hasRole } = useAuth();
   const canRegister = hasRole("ADMIN", "STORE_KEEPER");
+  const canDelete = hasRole("ADMIN");
 
   const [data, setData] = useState<AssetListResponse | null>(null);
   const [loading, setLoading] = useState(true);
@@ -28,11 +30,17 @@ export function AssetsPage() {
   const [categoryId, setCategoryId] = useState("");
   const [locationId, setLocationId] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
+  const [warrantyFilter, setWarrantyFilter] = useState("");
+  const [lifecycleFilter, setLifecycleFilter] = useState("");
   const [sortBy, setSortBy] = useState("asset_id");
   const [sortDir, setSortDir] = useState<"asc" | "desc">("asc");
   const [page, setPage] = useState(1);
   const [selectedIds, setSelectedIds] = useState<Set<string>>(new Set());
   const [qrAsset, setQrAsset] = useState<Asset | null>(null);
+  const [deleteTarget, setDeleteTarget] = useState<Asset | null>(null);
+  const [deleting, setDeleting] = useState(false);
+  const [deleteErr, setDeleteErr] = useState("");
+  const [notice, setNotice] = useState("");
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -55,6 +63,8 @@ export function AssetsPage() {
           category_id: categoryId || undefined,
           location_id: locationId || undefined,
           status: statusFilter || undefined,
+          warranty_state: warrantyFilter || undefined,
+          lifecycle_stage: lifecycleFilter || undefined,
           sort_by: sortBy,
           sort_dir: sortDir,
           page,
@@ -65,7 +75,7 @@ export function AssetsPage() {
     } finally {
       setLoading(false);
     }
-  }, [search, categoryId, locationId, statusFilter, sortBy, sortDir, page]);
+  }, [search, categoryId, locationId, statusFilter, warrantyFilter, lifecycleFilter, sortBy, sortDir, page]);
 
   useEffect(() => {
     fetchAssets();
@@ -139,7 +149,7 @@ export function AssetsPage() {
 
       {/* Search & Filters */}
       <Card className="p-4">
-        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-5">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-7">
           <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <Input
@@ -194,7 +204,48 @@ export function AssetsPage() {
             <option value="UNDER_REPAIR">Under Repair</option>
             <option value="RETIRED">Retired</option>
           </Select>
+          <Select
+            value={warrantyFilter}
+            onChange={(e) => {
+              setWarrantyFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Warranties</option>
+            <option value="ACTIVE">Warranty Active</option>
+            <option value="EXPIRING">Expiring Soon</option>
+            <option value="EXPIRED">Expired</option>
+            <option value="MISSING">Missing Warranty</option>
+            <option value="RETIRED">Retired / Excluded</option>
+          </Select>
+          <Select
+            value={lifecycleFilter}
+            onChange={(e) => {
+              setLifecycleFilter(e.target.value);
+              setPage(1);
+            }}
+          >
+            <option value="">All Lifecycle Stages</option>
+            <option value="PLANNED">Planned</option>
+            <option value="PROCUREMENT_REQUESTED">Procurement Requested</option>
+            <option value="PROCURED">Procured</option>
+            <option value="RECEIVED">Received</option>
+            <option value="IN_STORE">In Store</option>
+            <option value="ASSIGNED">Assigned</option>
+            <option value="WORKING">Working</option>
+            <option value="UNDER_REPAIR">Under Repair</option>
+            <option value="DAMAGED">Damaged</option>
+            <option value="RETIRED">Retired</option>
+            <option value="DISPOSED">Disposed</option>
+            <option value="LOST">Lost</option>
+          </Select>
         </div>
+
+        {notice && (
+          <div className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-200">
+            {notice}
+          </div>
+        )}
 
         {selectedIds.size > 0 && (
           <div className="mt-3 flex items-center justify-between rounded-lg bg-sky-50 px-3 py-2 text-xs text-sky-800 dark:bg-sky-950/40 dark:text-sky-200">
@@ -300,9 +351,17 @@ export function AssetsPage() {
                     </td>
                     <td className="px-4 py-3">
                       <AssetStatusBadge status={a.status} />
+                      {a.lifecycle_stage && a.lifecycle_stage !== a.status && (
+                        <div className="mt-1">
+                          <LifecycleStageBadge stage={a.lifecycle_stage} />
+                        </div>
+                      )}
                     </td>
                     <td className="px-4 py-3 text-xs text-slate-600 dark:text-slate-400">
-                      {formatDate(a.warranty_end)}
+                      <div className="space-y-1">
+                        <div>{formatDate(a.warranty_end)}</div>
+                        <WarrantyBadge state={a.warranty_state} daysRemaining={a.warranty_days_remaining} />
+                      </div>
                     </td>
                     <td className="px-4 py-3 text-right">
                       <div className="inline-flex items-center gap-1">
@@ -320,6 +379,19 @@ export function AssetsPage() {
                         >
                           <QrCode className="h-4 w-4" />
                         </button>
+                        {canDelete && (
+                          <button
+                            onClick={() => {
+                              setDeleteErr("");
+                              setDeleteTarget(a);
+                            }}
+                            title="Delete Asset"
+                            aria-label={`Delete ${a.asset_id}`}
+                            className="rounded-lg p-1.5 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:hover:bg-red-950/40 dark:hover:text-red-400"
+                          >
+                            <Trash2 className="h-4 w-4" />
+                          </button>
+                        )}
                       </div>
                     </td>
                   </tr>
@@ -358,6 +430,60 @@ export function AssetsPage() {
       </Card>
 
       <QRLabelModal asset={qrAsset} open={!!qrAsset} onClose={() => setQrAsset(null)} />
+
+      <Modal
+        open={!!deleteTarget}
+        onClose={() => !deleting && setDeleteTarget(null)}
+        title={`Delete Asset — ${deleteTarget?.asset_id || ""}`}
+      >
+        <div className="space-y-4">
+          {deleteErr && (
+            <div className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {deleteErr}
+            </div>
+          )}
+          <p className="text-sm text-slate-600 dark:text-slate-300">
+            Are you sure you want to delete <strong>{deleteTarget?.name}</strong> (
+            <span className="font-mono font-semibold">{deleteTarget?.asset_id}</span>)?
+          </p>
+          <p className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+            This removes the asset from active CMRL registers, dashboards, and reports while preserving historical audit logs and maintenance records.
+          </p>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" disabled={deleting} onClick={() => setDeleteTarget(null)}>
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="danger"
+              disabled={deleting}
+              onClick={async () => {
+                if (!deleteTarget) return;
+                setDeleting(true);
+                setDeleteErr("");
+                try {
+                  await api.delete(`/assets/${deleteTarget.asset_id}`);
+                  const deletedId = deleteTarget.asset_id;
+                  setSelectedIds((prev) => {
+                    const next = new Set(prev);
+                    next.delete(deletedId);
+                    return next;
+                  });
+                  setDeleteTarget(null);
+                  setNotice(`Asset ${deletedId} has been deleted from active registers.`);
+                  await fetchAssets();
+                } catch (err) {
+                  setDeleteErr(getApiErrorMessage(err, "Failed to delete asset"));
+                } finally {
+                  setDeleting(false);
+                }
+              }}
+            >
+              {deleting ? "Deleting..." : "Confirm Delete"}
+            </Button>
+          </div>
+        </div>
+      </Modal>
     </div>
   );
 }
