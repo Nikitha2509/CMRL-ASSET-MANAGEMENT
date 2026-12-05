@@ -5,7 +5,15 @@ import type { RoleName, User } from "@/types";
 interface AuthContextValue {
   user: User | null;
   loading: boolean;
-  login: (username: string, password: string, expectedRole?: string, rememberMe?: boolean) => Promise<User>;
+  login: (
+    username: string,
+    password: string,
+    expectedRole?: string,
+    rememberMe?: boolean,
+    otpCode?: string
+  ) => Promise<User>;
+  applyAuthSession: (token: string, nextUser: User, remember?: boolean) => void;
+  refreshUser: () => Promise<void>;
   logout: () => void;
   hasRole: (...roles: RoleName[]) => boolean;
 }
@@ -61,24 +69,41 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       .finally(() => setLoading(false));
   }, []);
 
+  const applyAuthSession = (token: string, nextUser: User, remember?: boolean) => {
+    const persist = remember !== undefined ? remember : !!localStorage.getItem("cmrl_itam_token");
+    setAuthToken(token, persist);
+    writeStoredUser(nextUser, persist);
+    setUser(nextUser);
+  };
+
+  const refreshUser = async () => {
+    const res = await api.get<User>("/auth/me");
+    const isPersistent = !!localStorage.getItem("cmrl_itam_token");
+    setUser(res.data);
+    writeStoredUser(res.data, isPersistent);
+  };
+
   const login = async (
     username: string,
     password: string,
     expectedRole?: string,
-    rememberMe = true
+    rememberMe = true,
+    otpCode?: string
   ): Promise<User> => {
     const res = await api.post<{ access_token: string; user: User }>("/auth/login", {
       username,
       password,
       expected_role: expectedRole || undefined,
+      otp_code: otpCode || undefined,
     });
-    setAuthToken(res.data.access_token, rememberMe);
-    writeStoredUser(res.data.user, rememberMe);
-    setUser(res.data.user);
+    applyAuthSession(res.data.access_token, res.data.user, rememberMe);
     return res.data.user;
   };
 
   const logout = () => {
+    if (getAuthToken()) {
+      api.post("/auth/logout").catch(() => undefined);
+    }
     setAuthToken(null);
     writeStoredUser(null);
     setUser(null);
@@ -90,7 +115,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   return (
-    <AuthContext.Provider value={{ user, loading, login, logout, hasRole }}>
+    <AuthContext.Provider value={{ user, loading, login, applyAuthSession, refreshUser, logout, hasRole }}>
       {children}
     </AuthContext.Provider>
   );

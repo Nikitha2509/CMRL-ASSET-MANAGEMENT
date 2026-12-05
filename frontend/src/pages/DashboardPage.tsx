@@ -17,7 +17,7 @@ import {
   ShieldCheck,
   Wrench,
 } from "lucide-react";
-import { api } from "@/api/client";
+import { api, getApiErrorMessage } from "@/api/client";
 import { StationSidePanel } from "@/components/StationSidePanel";
 import { Button, Card, PageHeader } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
@@ -39,6 +39,7 @@ export function DashboardPage() {
 
   const [data, setData] = useState<DashboardResponse | null>(null);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState("");
   const [showEmptyLocations, setShowEmptyLocations] = useState(false);
 
   // Side panel state
@@ -47,9 +48,12 @@ export function DashboardPage() {
   const [stationLoading, setStationLoading] = useState(false);
 
   const fetchDashboard = useCallback(async () => {
+    setLoadError("");
     try {
       const res = await api.get<DashboardResponse>("/dashboard/monitor");
       setData(res.data);
+    } catch (err) {
+      setLoadError(getApiErrorMessage(err, "Unable to load dashboard telemetry."));
     } finally {
       setLoading(false);
     }
@@ -105,12 +109,24 @@ export function DashboardPage() {
                 </Button>
               </Link>
             )}
-            <Button variant="ghost" size="sm" onClick={() => fetchDashboard()} title="Refresh">
+            <Button variant="ghost" size="sm" onClick={() => fetchDashboard()} title="Refresh" aria-label="Refresh dashboard">
               <RefreshCw className="h-4 w-4" />
             </Button>
           </div>
         }
       />
+
+      {loadError && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900 dark:bg-red-950/40 dark:text-red-300"
+        >
+          <span>{loadError}</span>
+          <Button variant="outline" size="sm" onClick={() => fetchDashboard()}>
+            Retry
+          </Button>
+        </div>
+      )}
 
       {/* 4 Clear Clickable Summary Cards */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

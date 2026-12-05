@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from "react";
 import { useNavigate } from "react-router-dom";
-import { AlertCircle, Eye, EyeOff, Lock, ShieldCheck, TrainFront, User } from "lucide-react";
+import axios from "axios";
+import { AlertCircle, Eye, EyeOff, KeyRound, Lock, ShieldCheck, TrainFront, User } from "lucide-react";
 import { getApiErrorMessage } from "@/api/client";
 import { Button, Input } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
@@ -36,6 +37,8 @@ export function LoginPage() {
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [rememberMe, setRememberMe] = useState(() => !!localStorage.getItem(REMEMBER_USER_KEY));
+  const [otpCode, setOtpCode] = useState("");
+  const [mfaRequired, setMfaRequired] = useState(false);
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
 
@@ -50,6 +53,8 @@ export function LoginPage() {
   const handleTabSelect = (roleId: RoleTabId) => {
     setSelectedRole(roleId);
     setError("");
+    setMfaRequired(false);
+    setOtpCode("");
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
@@ -57,7 +62,7 @@ export function LoginPage() {
     setError("");
     setSubmitting(true);
     try {
-      await login(username, password, selectedRole, rememberMe);
+      const loggedIn = await login(username, password, selectedRole, rememberMe, otpCode.trim() || undefined);
       if (rememberMe) {
         localStorage.setItem(REMEMBER_USER_KEY, username.trim());
         localStorage.setItem(REMEMBER_TAB_KEY, selectedRole);
@@ -65,8 +70,11 @@ export function LoginPage() {
         localStorage.removeItem(REMEMBER_USER_KEY);
         localStorage.removeItem(REMEMBER_TAB_KEY);
       }
-      navigate("/dashboard", { replace: true });
+      navigate(loggedIn.must_change_password ? "/settings" : "/dashboard", { replace: true });
     } catch (err) {
+      if (axios.isAxiosError(err) && err.response?.headers?.["x-mfa-required"] === "true") {
+        setMfaRequired(true);
+      }
       setError(getApiErrorMessage(err, "Incorrect username or password. Please try again."));
     } finally {
       setSubmitting(false);
@@ -196,6 +204,32 @@ export function LoginPage() {
                 </button>
               </div>
             </div>
+
+            {mfaRequired && (
+              <div>
+                <label
+                  htmlFor="login-otp"
+                  className="mb-1.5 block text-xs font-semibold text-slate-700 dark:text-slate-300"
+                >
+                  Authenticator Code (6 digits)
+                </label>
+                <div className="relative">
+                  <KeyRound className="pointer-events-none absolute left-3 top-3 h-4 w-4 text-slate-400" />
+                  <Input
+                    id="login-otp"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value)}
+                    placeholder="Enter 6-digit MFA code"
+                    className="h-10 pl-9 font-mono tracking-widest"
+                    autoComplete="one-time-code"
+                  />
+                </div>
+              </div>
+            )}
 
             <div className="flex items-center justify-between">
               <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-600 dark:text-slate-300">

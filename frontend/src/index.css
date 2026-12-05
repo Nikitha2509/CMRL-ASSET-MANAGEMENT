@@ -6,6 +6,16 @@
   body {
     font-family: "Inter", system-ui, -apple-system, sans-serif;
   }
+  :focus-visible {
+    outline: 2px solid #0066b3;
+    outline-offset: 2px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-ticker {
+    animation: none;
+  }
 }
 
 @keyframes ticker-scroll {

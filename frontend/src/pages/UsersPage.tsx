@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { Edit2, Plus, ShieldCheck, UserCheck, UserX } from "lucide-react";
+import { Edit2, KeyRound, Plus, ShieldCheck, Unlock, UserCheck, UserX } from "lucide-react";
 import { api, getApiErrorMessage } from "@/api/client";
 import { Button, Card, Input, Modal, PageHeader, Select } from "@/components/ui";
 import { formatDateTime } from "@/lib/utils";
@@ -25,6 +25,11 @@ export function UsersPage() {
   const [locationId, setLocationId] = useState("");
   const [isActive, setIsActive] = useState(true);
   const [formErr, setFormErr] = useState("");
+  const [resetTarget, setResetTarget] = useState<User | null>(null);
+  const [resetPw, setResetPw] = useState("");
+  const [requirePwChange, setRequirePwChange] = useState(true);
+  const [resetErr, setResetErr] = useState("");
+  const [notice, setNotice] = useState("");
 
   const fetchUsers = useCallback(async () => {
     setLoading(true);
@@ -116,6 +121,32 @@ export function UsersPage() {
     }
   };
 
+  const handleUnlock = async (u: User) => {
+    setNotice("");
+    await api.post(`/users/${u.id}/unlock`);
+    setNotice(`Unlocked account ${u.username}.`);
+    fetchUsers();
+  };
+
+  const handleResetPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!resetTarget) return;
+    setResetErr("");
+    try {
+      await api.post(`/users/${resetTarget.id}/reset-password`, {
+        new_password: resetPw,
+        require_change: requirePwChange,
+      });
+      const uname = resetTarget.username;
+      setResetTarget(null);
+      setResetPw("");
+      setNotice(`Password reset and active sessions revoked for ${uname}.`);
+      fetchUsers();
+    } catch (err) {
+      setResetErr(getApiErrorMessage(err, "Failed to reset password"));
+    }
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -127,6 +158,12 @@ export function UsersPage() {
           </Button>
         }
       />
+
+      {notice && (
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs font-medium text-emerald-700">
+          {notice}
+        </div>
+      )}
 
       <Card className="overflow-hidden">
         <div className="overflow-x-auto">
@@ -183,9 +220,42 @@ export function UsersPage() {
                     </td>
                     <td className="px-4 py-3 text-slate-500">{formatDateTime(u.last_login_at)}</td>
                     <td className="px-4 py-3 text-right">
-                      <Button size="sm" variant="ghost" onClick={() => openEdit(u)}>
-                        <Edit2 className="h-3.5 w-3.5" />
-                      </Button>
+                      <div className="inline-flex items-center gap-1">
+                        {u.locked_until && new Date(u.locked_until) > new Date() && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            title="Unlock account"
+                            aria-label={`Unlock ${u.username}`}
+                            onClick={() => handleUnlock(u)}
+                          >
+                            <Unlock className="h-3.5 w-3.5 text-amber-600" />
+                          </Button>
+                        )}
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="Reset password"
+                          aria-label={`Reset password for ${u.username}`}
+                          onClick={() => {
+                            setResetTarget(u);
+                            setResetPw("");
+                            setRequirePwChange(true);
+                            setResetErr("");
+                          }}
+                        >
+                          <KeyRound className="h-3.5 w-3.5" />
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          title="Edit user"
+                          aria-label={`Edit ${u.username}`}
+                          onClick={() => openEdit(u)}
+                        >
+                          <Edit2 className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
                     </td>
                   </tr>
                 ))
@@ -283,6 +353,43 @@ export function UsersPage() {
               Cancel
             </Button>
             <Button type="submit">Save User</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal
+        open={!!resetTarget}
+        onClose={() => setResetTarget(null)}
+        title={`Reset Password — ${resetTarget?.username || ""}`}
+      >
+        <form onSubmit={handleResetPassword} className="space-y-3">
+          {resetErr && <div className="rounded bg-red-50 p-2.5 text-xs text-red-700">{resetErr}</div>}
+          <div>
+            <label htmlFor="admin-reset-pw" className="mb-1 block text-xs font-semibold">
+              Temporary / New Password *
+            </label>
+            <Input
+              id="admin-reset-pw"
+              type="password"
+              required
+              value={resetPw}
+              onChange={(e) => setResetPw(e.target.value)}
+              placeholder="8+ chars, upper/lower/digit/symbol"
+            />
+          </div>
+          <label className="flex items-center gap-2 text-xs font-medium">
+            <input
+              type="checkbox"
+              checked={requirePwChange}
+              onChange={(e) => setRequirePwChange(e.target.checked)}
+            />
+            Require user to change password after login
+          </label>
+          <div className="flex justify-end gap-2 pt-2">
+            <Button type="button" variant="outline" onClick={() => setResetTarget(null)}>
+              Cancel
+            </Button>
+            <Button type="submit">Reset &amp; Revoke Sessions</Button>
           </div>
         </form>
       </Modal>

@@ -71,6 +71,8 @@ class AssetMovement(Base):
     approval_status: Mapped[str] = mapped_column(String(24), default="COMPLETED", nullable=False, index=True)
     reason: Mapped[str] = mapped_column(String(255), nullable=False)
     remarks: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    decided_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 

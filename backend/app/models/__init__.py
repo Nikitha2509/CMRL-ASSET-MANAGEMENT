@@ -1,4 +1,4 @@
-from app.models.core import Department, Location, Role, SystemSetting, User, Vendor
+from app.models.core import Department, Location, RevokedToken, Role, ScheduledJobRun, SystemSetting, User, Vendor
 from app.models.asset import Asset, AssetCategory, AssetLifecycleEvent, Attachment, AuditLog, Notification, StatusHistory
 from app.models.operations import AssetMovement, InventoryTransaction, MaintenanceTicket, MaintenanceUpdate
 from app.models.service_history import ServiceEvent, ServiceEventPart
@@ -10,6 +10,8 @@ __all__ = [
     "Department",
     "Location",
     "User",
+    "RevokedToken",
+    "ScheduledJobRun",
     "Vendor",
     "SystemSetting",
     "AssetCategory",

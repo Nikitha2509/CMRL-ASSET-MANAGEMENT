@@ -12,6 +12,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BACKEND_DIR))
 
 os.environ["AUTO_SEED_DEMO"] = "false"
+os.environ["AUTO_SCHEDULER_ENABLED"] = "false"
 
 from app.core.database import Base, get_db  # noqa: E402
 from app.main import app  # noqa: E402

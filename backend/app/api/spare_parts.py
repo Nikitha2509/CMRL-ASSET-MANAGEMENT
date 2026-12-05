@@ -203,10 +203,14 @@ def decide_spare_transaction(
     if tx.approval_status != "PENDING":
         raise HTTPException(status_code=400, detail=f"Transaction already {tx.approval_status}")
 
+    reason_text = (payload.remarks or "").strip()
+    if payload.action == "REJECT" and len(reason_text) < 3:
+        raise HTTPException(status_code=400, detail="Rejection reason (minimum 3 characters) is required")
+
     part = _load_part(db, tx.spare_part_id)
     tx.approved_by = current_user.id
-    if payload.remarks:
-        tx.remarks = f"{tx.remarks or ''}\nDecision: {payload.remarks}".strip()
+    if reason_text:
+        tx.remarks = f"{tx.remarks or ''}\nDecision: {reason_text}".strip()
 
     if payload.action == "APPROVE":
         if tx.transaction_type in {"SCRAP", "STOCK_OUT", "ISSUE"}:

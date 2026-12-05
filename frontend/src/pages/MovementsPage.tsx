@@ -30,6 +30,9 @@ export function MovementsPage() {
   const [remarks, setRemarks] = useState("");
   const [requireApproval, setRequireApproval] = useState(false);
   const [formErr, setFormErr] = useState("");
+  const [rejectTargetId, setRejectTargetId] = useState<number | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [decisionErr, setDecisionErr] = useState("");
 
   const fetchMovements = useCallback(async () => {
     setLoading(true);
@@ -84,9 +87,16 @@ export function MovementsPage() {
     }
   };
 
-  const handleDecision = async (movId: number, action: "APPROVE" | "REJECT") => {
-    await api.post(`/movements/${movId}/decision`, { action });
-    fetchMovements();
+  const handleDecision = async (movId: number, action: "APPROVE" | "REJECT", decisionRemarks?: string) => {
+    setDecisionErr("");
+    try {
+      await api.post(`/movements/${movId}/decision`, { action, remarks: decisionRemarks || undefined });
+      setRejectTargetId(null);
+      setRejectReason("");
+      fetchMovements();
+    } catch (err) {
+      setDecisionErr(getApiErrorMessage(err, "Failed to record decision"));
+    }
   };
 
   return (
@@ -205,8 +215,13 @@ export function MovementsPage() {
                             <Button
                               size="sm"
                               variant="danger"
-                              onClick={() => handleDecision(m.id, "REJECT")}
+                              onClick={() => {
+                                setDecisionErr("");
+                                setRejectReason("");
+                                setRejectTargetId(m.id);
+                              }}
                               title="Reject transfer"
+                              aria-label={`Reject ${m.movement_number}`}
                             >
                               <X className="h-3.5 w-3.5" />
                             </Button>
@@ -290,6 +305,39 @@ export function MovementsPage() {
               Cancel
             </Button>
             <Button type="submit">Submit Transfer</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={rejectTargetId !== null} onClose={() => setRejectTargetId(null)} title="Reject Asset Transfer">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (rejectTargetId !== null) handleDecision(rejectTargetId, "REJECT", rejectReason);
+          }}
+          className="space-y-3"
+        >
+          {decisionErr && <div className="rounded bg-red-50 p-2 text-xs text-red-700">{decisionErr}</div>}
+          <div>
+            <label htmlFor="mov-reject-reason" className="mb-1 block text-xs font-semibold">
+              Rejection Reason *
+            </label>
+            <Textarea
+              id="mov-reject-reason"
+              required
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Explain why this transfer is rejected (recorded in audit log)..."
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setRejectTargetId(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger">
+              Confirm Rejection
+            </Button>
           </div>
         </form>
       </Modal>

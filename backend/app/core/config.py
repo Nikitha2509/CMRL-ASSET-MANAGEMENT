@@ -21,6 +21,29 @@ class Settings(BaseSettings):
     JWT_SECRET_KEY: str = os.getenv("JWT_SECRET_KEY", "dev-only-secret-override-via-env")
     JWT_ALGORITHM: str = "HS256"
     ACCESS_TOKEN_EXPIRE_MINUTES: int = 720
+    LOGIN_RATE_LIMIT_IP_MAX: int = 30
+    LOGIN_RATE_LIMIT_ACCOUNT_MAX: int = 10
+    LOGIN_RATE_LIMIT_WINDOW_SECONDS: int = 300
+    ACCOUNT_LOCKOUT_THRESHOLD: int = 5
+    ACCOUNT_LOCKOUT_MINUTES: int = 15
+    AUTO_SCHEDULER_ENABLED: bool = True
+    ALERT_SCAN_INTERVAL_MINUTES: int = 60
+    ALERT_SCAN_MAX_RETRIES: int = 2
+    LOG_LEVEL: str = "INFO"
+
+    def validate_production_security(self) -> None:
+        insecure_defaults = {
+            "dev-only-secret-override-via-env",
+            "replace-with-secure-random-hex-secret-in-production",
+            "replace-with-secure-random-hex-secret",
+            "changeme",
+            "secret",
+        }
+        if self.APP_ENV.strip().lower() == "production":
+            if self.JWT_SECRET_KEY.strip() in insecure_defaults or len(self.JWT_SECRET_KEY.strip()) < 32:
+                raise RuntimeError(
+                    "APP_ENV=production requires a strong non-default JWT_SECRET_KEY (>= 32 characters)."
+                )
 
     CORS_ORIGINS: str = (
         "http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,"

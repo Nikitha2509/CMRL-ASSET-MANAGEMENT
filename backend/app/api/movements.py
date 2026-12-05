@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime, timezone
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_
@@ -14,7 +14,7 @@ from app.models.enums import InventoryTransactionType, MovementApprovalStatus
 from app.models.operations import AssetMovement, InventoryTransaction
 from app.schemas.operations import MovementApprovalAction, MovementCreate, MovementOut
 from app.services.id_generator import generate_movement_number, generate_transaction_number
-from app.services.lifecycle import create_notification, log_audit
+from app.services.lifecycle import create_notification, get_setting_float, log_audit
 
 router = APIRouter(prefix="/api/movements", tags=["Asset Movements"])
 
@@ -99,7 +99,9 @@ def create_movement(
 
     from_loc = asset.location
     role = current_user.role.name.upper()
-    is_pending = payload.require_approval or (role != "ADMIN" and payload.require_approval)
+    threshold = get_setting_float(db, "transfer_approval_threshold_inr", 100000.0)
+    high_value = bool(asset.purchase_cost is not None and float(asset.purchase_cost) >= threshold)
+    is_pending = (role != "ADMIN" and (payload.require_approval or high_value)) or payload.require_approval
     mov_num = generate_movement_number(db)
 
     mov = AssetMovement(
@@ -191,9 +193,15 @@ def decide_movement(
     if mov.approval_status != MovementApprovalStatus.PENDING.value:
         raise HTTPException(status_code=400, detail=f"Movement is already {mov.approval_status}")
 
+    reason_text = (payload.remarks or "").strip()
+    if payload.action == "REJECT" and len(reason_text) < 3:
+        raise HTTPException(status_code=400, detail="Rejection reason (minimum 3 characters) is required")
+
     mov.approved_by = current_user.id
-    if payload.remarks:
-        mov.remarks = f"{mov.remarks or ''}\nDecision note: {payload.remarks}".strip()
+    mov.decision_reason = reason_text or None
+    mov.decided_at = datetime.now(timezone.utc)
+    if reason_text:
+        mov.remarks = f"{mov.remarks or ''}\nDecision note: {reason_text}".strip()
 
     if payload.action == "APPROVE":
         mov.approval_status = MovementApprovalStatus.COMPLETED.value
@@ -224,6 +232,16 @@ def decide_movement(
         )
     else:
         mov.approval_status = MovementApprovalStatus.REJECTED.value
+        create_notification(
+            db,
+            title=f"Transfer Rejected: {mov.movement_number}",
+            message=f"{mov.movement_number} for {mov.asset.asset_id} was rejected: {reason_text}",
+            notification_type="TRANSFER_DECISION",
+            severity="WARNING",
+            entity_type="MOVEMENT",
+            entity_id=mov.movement_number,
+            user_id=mov.requested_by,
+        )
         log_audit(
             db,
             user=current_user,
@@ -231,7 +249,7 @@ def decide_movement(
             entity_type="ASSET",
             entity_id=mov.asset.asset_id,
             summary=f"Transfer rejected | {mov.from_location.name}",
-            details={"location": mov.from_location.name, "movement": mov.movement_number},
+            details={"location": mov.from_location.name, "movement": mov.movement_number, "reason": reason_text},
         )
 
     db.commit()

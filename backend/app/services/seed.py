@@ -716,6 +716,10 @@ def seed_demo_data(db: Session, force: bool = False) -> bool:
         ("replacement_cost_inflation_pct", "8", "REPLACEMENT", "Annual hardware replacement cost escalation %"),
         ("high_cost_maintenance_alert_inr", "25000", "ALERTS", "Single service event cost threshold (INR) for alert"),
         ("budget_alert_threshold_pct", "85", "ALERTS", "Budget utilization % threshold for alert"),
+        ("alert_scan_interval_minutes", "60", "ALERTS", "Automatic background alert scan interval in minutes (1-1440)"),
+        ("transfer_approval_threshold_inr", "100000", "APPROVALS", "Purchase cost threshold (INR) requiring Admin approval for transfers"),
+        ("procurement_approval_threshold_inr", "100000", "APPROVALS", "Purchase cost threshold (INR) requiring Admin approval for procurement"),
+        ("enforce_budget_dual_control", "false", "APPROVALS", "Require a different user from creator to approve submitted budgets"),
         ("enable_email_notifications", "false", "NOTIFICATIONS", "External email relay toggle (disabled in local mode)"),
         ("enable_sms_notifications", "false", "NOTIFICATIONS", "External SMS gateway toggle (disabled in local mode)"),
     ]

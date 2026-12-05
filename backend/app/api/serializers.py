@@ -188,6 +188,8 @@ def movement_to_out(m: AssetMovement) -> MovementOut:
         approval_status=m.approval_status,
         reason=m.reason,
         remarks=m.remarks,
+        decision_reason=m.decision_reason,
+        decided_at=m.decided_at,
         created_at=m.created_at,
     )
 

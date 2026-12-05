@@ -94,7 +94,18 @@ class BudgetPlanOut(BaseModel):
     created_by_name: str | None = None
     approved_by_name: str | None = None
     approved_at: datetime | None = None
+    rejected_by_name: str | None = None
+    rejected_at: datetime | None = None
+    decision_reason: str | None = None
     created_at: datetime
     updated_at: datetime
     line_items: list[BudgetLineItemOut] = []
     metrics: dict[str, Any] = {}
+
+
+class BudgetDecisionRequest(BaseModel):
+    reason: str | None = Field(default=None, max_length=500)
+
+
+class BudgetRejectRequest(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=500)

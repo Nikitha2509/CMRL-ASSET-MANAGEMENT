@@ -4,6 +4,7 @@ from pathlib import Path
 from uuid import uuid4
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
+from pydantic import BaseModel, Field
 from sqlalchemy import asc, desc, or_
 from sqlalchemy.orm import Session, joinedload
 
@@ -26,6 +27,13 @@ from app.schemas.asset import (
     AssetUpdate,
     StatusHistoryOut,
     WarrantyUpdate,
+)
+from app.services.asset_import import (
+    IMPORT_TEMPLATE_HEADERS,
+    IMPORT_TEMPLATE_SAMPLE,
+    commit_asset_import,
+    preview_asset_import,
+    run_data_quality_checks,
 )
 from app.services.export_service import export_csv_bytes, export_excel_bytes
 from app.services.id_generator import generate_asset_id, generate_transaction_number
@@ -185,6 +193,49 @@ def get_warranty_expiry_overview(
         target = state.strip().upper()
         summary["items"] = [r for r in summary["items"] if r["warranty_state"] == target]
     return summary
+
+
+class AssetImportCommitRequest(BaseModel):
+    confirm_token: str = Field(..., min_length=16)
+
+
+@router.get("/data-quality")
+def get_asset_data_quality(
+    db: Session = Depends(get_db),
+    _: User = Depends(get_current_user),
+):
+    return run_data_quality_checks(db)
+
+
+@router.get("/import/template")
+def download_import_template(
+    _: User = Depends(require_roles("ADMIN", "STORE_KEEPER")),
+):
+    return Response(
+        content=export_csv_bytes(IMPORT_TEMPLATE_HEADERS, [IMPORT_TEMPLATE_SAMPLE]),
+        media_type="text/csv",
+        headers={"Content-Disposition": 'attachment; filename="cmrl_asset_import_template.csv"'},
+    )
+
+
+@router.post("/import/preview")
+def preview_bulk_asset_import(
+    file: UploadFile = File(...),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "STORE_KEEPER")),
+):
+    return preview_asset_import(db, file, current_user)
+
+
+@router.post("/import/commit", status_code=status.HTTP_201_CREATED)
+def commit_bulk_asset_import(
+    payload: AssetImportCommitRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "STORE_KEEPER")),
+):
+    res = commit_asset_import(db, payload.confirm_token, current_user)
+    ws_manager.broadcast_sync("ASSET_IMPORTED", res)
+    return res
 
 
 @router.get("/export")

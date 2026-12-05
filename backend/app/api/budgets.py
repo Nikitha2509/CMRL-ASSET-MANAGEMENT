@@ -1,19 +1,26 @@
 from datetime import datetime, timezone
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Response, status
 from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
 from app.core.ws import ws_manager
 from app.models.budget import BudgetLineItem, BudgetPlan
-from app.models.core import Department, User
-from app.schemas.budget import BudgetLineItemOut, BudgetPlanCreate, BudgetPlanOut, BudgetPlanUpdate
+from app.models.core import Department, SystemSetting, User
+from app.schemas.budget import (
+    BudgetDecisionRequest,
+    BudgetLineItemOut,
+    BudgetPlanCreate,
+    BudgetPlanOut,
+    BudgetPlanUpdate,
+    BudgetRejectRequest,
+)
 from app.services.budget import compute_budget_actuals_and_forecast
 from app.services.export_service import export_csv_bytes, export_excel_bytes, export_pdf_bytes
 from app.services.id_generator import generate_budget_code
-from app.services.lifecycle import log_audit
+from app.services.lifecycle import create_notification, log_audit
 
 router = APIRouter(prefix="/api/budgets", tags=["Budget Forecasting"])
 
@@ -26,6 +33,7 @@ def _load_plan(db: Session, plan_id: int) -> BudgetPlan:
             joinedload(BudgetPlan.category),
             joinedload(BudgetPlan.creator),
             joinedload(BudgetPlan.approver),
+            joinedload(BudgetPlan.rejector),
             joinedload(BudgetPlan.line_items).joinedload(BudgetLineItem.department),
             joinedload(BudgetPlan.line_items).joinedload(BudgetLineItem.category),
         )
@@ -65,6 +73,9 @@ def _plan_to_out(db: Session, plan: BudgetPlan) -> BudgetPlanOut:
         created_by_name=plan.creator.full_name if plan.creator else "System",
         approved_by_name=plan.approver.full_name if plan.approver else None,
         approved_at=plan.approved_at,
+        rejected_by_name=plan.rejector.full_name if plan.rejector else None,
+        rejected_at=plan.rejected_at,
+        decision_reason=plan.decision_reason,
         created_at=plan.created_at,
         updated_at=plan.updated_at,
         line_items=[
@@ -104,6 +115,7 @@ def list_budget_plans(
         joinedload(BudgetPlan.category),
         joinedload(BudgetPlan.creator),
         joinedload(BudgetPlan.approver),
+        joinedload(BudgetPlan.rejector),
         joinedload(BudgetPlan.line_items).joinedload(BudgetLineItem.department),
         joinedload(BudgetPlan.line_items).joinedload(BudgetLineItem.category),
     )
@@ -347,13 +359,28 @@ def submit_budget_plan(
 @router.post("/{plan_id}/approve", response_model=BudgetPlanOut)
 def approve_budget_plan(
     plan_id: int,
+    payload: BudgetDecisionRequest | None = Body(default=None),
     db: Session = Depends(get_db),
     current_user: User = Depends(require_roles("ADMIN", "FINANCE")),
 ):
     plan = _load_plan(db, plan_id)
+    if plan.status not in {"DRAFT", "SUBMITTED"}:
+        raise HTTPException(status_code=400, detail=f"Cannot approve budget in status '{plan.status}'")
+
+    dual_row = db.query(SystemSetting).filter(SystemSetting.key == "enforce_budget_dual_control").first()
+    dual_enabled = bool(dual_row and dual_row.value.strip().lower() in {"1", "true", "yes"})
+    if dual_enabled and plan.created_by and plan.created_by == current_user.id:
+        raise HTTPException(
+            status_code=403,
+            detail="Budget dual-control policy enabled: creator cannot self-approve this budget plan.",
+        )
+
     plan.status = "APPROVED"
     plan.approved_by = current_user.id
     plan.approved_at = datetime.now(timezone.utc)
+    plan.rejected_by = None
+    plan.rejected_at = None
+    plan.decision_reason = payload.reason.strip() if payload and payload.reason else None
     plan.approved_budget_total = (
         Decimal(str(plan.planned_procurement_budget))
         + Decimal(str(plan.maintenance_budget))
@@ -361,9 +388,58 @@ def approve_budget_plan(
         + Decimal(str(plan.spare_parts_budget))
         + Decimal(str(plan.warranty_renewal_budget))
     ).quantize(Decimal("0.01"))
-    log_audit(db, user=current_user, action="BUDGET_APPROVED", entity_type="BUDGET", entity_id=plan.budget_code, summary=f"Approved budget {plan.budget_code} (INR {plan.approved_budget_total})")
+    log_audit(
+        db,
+        user=current_user,
+        action="BUDGET_APPROVED",
+        entity_type="BUDGET",
+        entity_id=plan.budget_code,
+        summary=f"Approved budget {plan.budget_code} (INR {plan.approved_budget_total})",
+        details={"reason": plan.decision_reason, "self_approved": plan.created_by == current_user.id},
+    )
     db.commit()
     ws_manager.broadcast_sync("BUDGET_APPROVED", {"budget_code": plan.budget_code})
+    return _plan_to_out(db, _load_plan(db, plan.id))
+
+
+@router.post("/{plan_id}/reject", response_model=BudgetPlanOut)
+def reject_budget_plan(
+    plan_id: int,
+    payload: BudgetRejectRequest,
+    db: Session = Depends(get_db),
+    current_user: User = Depends(require_roles("ADMIN", "FINANCE")),
+):
+    plan = _load_plan(db, plan_id)
+    if plan.status not in {"DRAFT", "SUBMITTED"}:
+        raise HTTPException(status_code=400, detail=f"Cannot reject budget in status '{plan.status}'")
+
+    reason = payload.reason.strip()
+    plan.status = "REJECTED"
+    plan.rejected_by = current_user.id
+    plan.rejected_at = datetime.now(timezone.utc)
+    plan.decision_reason = reason
+    if plan.created_by:
+        create_notification(
+            db,
+            title=f"Budget Plan Rejected: {plan.budget_code}",
+            message=f"{plan.title} was rejected by {current_user.full_name}: {reason}",
+            notification_type="BUDGET_REJECTED",
+            severity="WARNING",
+            entity_type="BUDGET",
+            entity_id=plan.budget_code,
+            user_id=plan.created_by,
+        )
+    log_audit(
+        db,
+        user=current_user,
+        action="BUDGET_REJECTED",
+        entity_type="BUDGET",
+        entity_id=plan.budget_code,
+        summary=f"Rejected budget {plan.budget_code}",
+        details={"reason": reason},
+    )
+    db.commit()
+    ws_manager.broadcast_sync("BUDGET_REJECTED", {"budget_code": plan.budget_code})
     return _plan_to_out(db, _load_plan(db, plan.id))
 
 

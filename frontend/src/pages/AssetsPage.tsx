@@ -6,10 +6,13 @@ import {
   ChevronRight,
   Download,
   Eye,
+  FileCheck2,
   Plus,
   QrCode,
   Search,
+  ShieldAlert,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { api, downloadAuthorizedFile, getApiErrorMessage } from "@/api/client";
@@ -69,6 +72,50 @@ export function AssetsPage() {
   const [deleting, setDeleting] = useState(false);
   const [deleteErr, setDeleteErr] = useState("");
   const [notice, setNotice] = useState("");
+
+  // Controlled CSV/Excel Import Modal
+  const [importOpen, setImportOpen] = useState(false);
+  const [importFile, setImportFile] = useState<File | null>(null);
+  const [importLoading, setImportLoading] = useState(false);
+  const [importErr, setImportErr] = useState("");
+  const [importPreview, setImportPreview] = useState<{
+    filename: string;
+    total_rows: number;
+    valid_count: number;
+    error_count: number;
+    warning_count: number;
+    confirm_token: string | null;
+    error_report_csv: string;
+    rows: {
+      row_number: number;
+      name: string;
+      category_code: string;
+      serial_number: string;
+      location_code: string;
+      status: string;
+      valid: boolean;
+      errors: string[];
+      warnings: string[];
+    }[];
+  } | null>(null);
+
+  // Data Quality Modal
+  const [dqOpen, setDqOpen] = useState(false);
+  const [dqLoading, setDqLoading] = useState(false);
+  const [dqResult, setDqResult] = useState<{
+    summary: {
+      total_assets_scanned: number;
+      assets_with_issues: number;
+      missing_serial_number: number;
+      duplicate_serial_number: number;
+      invalid_warranty_dates: number;
+      missing_warranty_dates: number;
+      missing_owner_on_working: number;
+      lifecycle_status_mismatch: number;
+      missing_department_or_cost: number;
+    };
+    items: { asset_id: string; name: string; location_name: string; status: string; issues: string[] }[];
+  } | null>(null);
 
   const [categories, setCategories] = useState<Category[]>([]);
   const [locations, setLocations] = useState<Location[]>([]);
@@ -160,6 +207,69 @@ export function AssetsPage() {
 
   const hasActiveFilters = Boolean(search || categoryId || locationId || statusFilter || warrantyFilter || lifecycleFilter);
 
+  const openDataQuality = async () => {
+    setDqOpen(true);
+    setDqLoading(true);
+    try {
+      const res = await api.get("/assets/data-quality");
+      setDqResult(res.data);
+    } finally {
+      setDqLoading(false);
+    }
+  };
+
+  const handleImportPreview = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!importFile) return;
+    setImportErr("");
+    setImportLoading(true);
+    try {
+      const form = new FormData();
+      form.append("file", importFile);
+      const res = await api.post("/assets/import/preview", form, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      setImportPreview(res.data);
+    } catch (err) {
+      setImportErr(getApiErrorMessage(err, "Failed to preview import file"));
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const handleImportCommit = async () => {
+    if (!importPreview?.confirm_token) return;
+    setImportErr("");
+    setImportLoading(true);
+    try {
+      const res = await api.post<{ imported_count: number; asset_ids: string[] }>("/assets/import/commit", {
+        confirm_token: importPreview.confirm_token,
+      });
+      setImportOpen(false);
+      setImportPreview(null);
+      setImportFile(null);
+      setNotice(`Imported ${res.data.imported_count} assets cleanly (${res.data.asset_ids.join(", ")}).`);
+      await fetchAssets();
+    } catch (err) {
+      setImportErr(getApiErrorMessage(err, "Failed to commit asset import"));
+    } finally {
+      setImportLoading(false);
+    }
+  };
+
+  const downloadErrorReport = () => {
+    if (!importPreview?.error_report_csv) return;
+    const blob = new Blob([importPreview.error_report_csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a");
+    a.href = url;
+    a.download = "cmrl_import_errors.csv";
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    URL.revokeObjectURL(url);
+  };
+
   return (
     <div className="space-y-5">
       <PageHeader
@@ -167,6 +277,23 @@ export function AssetsPage() {
         subtitle="Browse, search, and export CMRL IT devices"
         actions={
           <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" onClick={openDataQuality}>
+              <ShieldAlert className="h-3.5 w-3.5" /> Data Quality
+            </Button>
+            {canRegister && (
+              <Button
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  setImportPreview(null);
+                  setImportFile(null);
+                  setImportErr("");
+                  setImportOpen(true);
+                }}
+              >
+                <Upload className="h-3.5 w-3.5" /> Import CSV/Excel
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={() => handleExport("csv")}>
               <Download className="h-3.5 w-3.5" /> CSV
             </Button>
@@ -190,6 +317,7 @@ export function AssetsPage() {
           <div className="relative lg:col-span-2">
             <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
             <Input
+              aria-label="Search assets"
               value={search}
               onChange={(e) => {
                 setSearch(e.target.value);
@@ -214,6 +342,7 @@ export function AssetsPage() {
           </div>
 
           <Select
+            aria-label="Filter by location"
             value={locationId}
             onChange={(e) => {
               setLocationId(e.target.value);
@@ -229,6 +358,7 @@ export function AssetsPage() {
           </Select>
 
           <Select
+            aria-label="Filter by category"
             value={categoryId}
             onChange={(e) => {
               setCategoryId(e.target.value);
@@ -243,6 +373,7 @@ export function AssetsPage() {
             ))}
           </Select>
           <Select
+            aria-label="Filter by warranty state"
             value={warrantyFilter}
             onChange={(e) => {
               setWarrantyFilter(e.target.value);
@@ -257,6 +388,7 @@ export function AssetsPage() {
             <option value="RETIRED">Retired / Excluded</option>
           </Select>
           <Select
+            aria-label="Filter by lifecycle stage"
             value={lifecycleFilter}
             onChange={(e) => {
               setLifecycleFilter(e.target.value);
@@ -421,13 +553,16 @@ export function AssetsPage() {
                         <Link
                           to={`/assets/${a.asset_id}`}
                           title="View Details"
+                          aria-label={`View details for ${a.asset_id}`}
                           className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#0066B3] dark:hover:bg-slate-800"
                         >
                           <Eye className="h-4 w-4" />
                         </Link>
                         <button
+                          type="button"
                           onClick={() => setQrAsset(a)}
                           title="QR Label"
+                          aria-label={`Print QR label for ${a.asset_id}`}
                           className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 hover:text-[#009E49] dark:hover:bg-slate-800"
                         >
                           <QrCode className="h-4 w-4" />
@@ -486,6 +621,203 @@ export function AssetsPage() {
       </Card>
 
       <QRLabelModal asset={qrAsset} open={!!qrAsset} onClose={() => setQrAsset(null)} />
+
+      {/* Controlled CSV / Excel Import Modal */}
+      <Modal
+        open={importOpen}
+        onClose={() => !importLoading && setImportOpen(false)}
+        title="Bulk Asset Import (Preview & Validation)"
+        maxWidth="max-w-3xl"
+      >
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-sky-50/70 p-3 text-xs text-slate-700 dark:border-sky-900 dark:bg-sky-950/30 dark:text-slate-300">
+            <span>
+              Upload a <strong>.csv</strong> or <strong>.xlsx</strong> file (up to 500 rows, max 10 MB). Every row is validated before any records are written.
+            </span>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={() => downloadAuthorizedFile("/api/assets/import/template", "cmrl_asset_import_template.csv")}
+            >
+              <Download className="h-3.5 w-3.5" /> CSV Template
+            </Button>
+          </div>
+
+          {importErr && (
+            <div role="alert" className="rounded-lg bg-red-50 p-2.5 text-xs text-red-700 dark:bg-red-950/40 dark:text-red-300">
+              {importErr}
+            </div>
+          )}
+
+          <form onSubmit={handleImportPreview} className="flex flex-wrap items-center gap-3">
+            <label htmlFor="asset-import-file" className="sr-only">
+              Select CSV or Excel file
+            </label>
+            <Input
+              id="asset-import-file"
+              type="file"
+              accept=".csv,.xlsx"
+              onChange={(e) => {
+                setImportFile(e.target.files?.[0] || null);
+                setImportPreview(null);
+              }}
+              className="flex-1"
+            />
+            <Button type="submit" disabled={!importFile || importLoading}>
+              {importLoading ? "Validating..." : "Preview & Validate"}
+            </Button>
+          </form>
+
+          {importPreview && (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+                <div className="rounded border p-2.5 dark:border-slate-800">
+                  <p className="text-slate-500">Total Rows</p>
+                  <p className="text-lg font-bold">{importPreview.total_rows}</p>
+                </div>
+                <div className="rounded border border-emerald-200 bg-emerald-50/60 p-2.5 dark:border-emerald-900 dark:bg-emerald-950/20">
+                  <p className="text-emerald-700 dark:text-emerald-300">Valid Ready</p>
+                  <p className="text-lg font-bold text-emerald-700 dark:text-emerald-300">{importPreview.valid_count}</p>
+                </div>
+                <div className="rounded border border-red-200 bg-red-50/60 p-2.5 dark:border-red-900 dark:bg-red-950/20">
+                  <p className="text-red-700 dark:text-red-300">Errors</p>
+                  <p className="text-lg font-bold text-red-700 dark:text-red-300">{importPreview.error_count}</p>
+                </div>
+                <div className="rounded border border-amber-200 bg-amber-50/60 p-2.5 dark:border-amber-900 dark:bg-amber-950/20">
+                  <p className="text-amber-700 dark:text-amber-300">Warnings</p>
+                  <p className="text-lg font-bold text-amber-700 dark:text-amber-300">{importPreview.warning_count}</p>
+                </div>
+              </div>
+
+              <div className="max-h-60 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                    <tr>
+                      <th className="px-3 py-2">Row</th>
+                      <th className="px-3 py-2">Asset / SN</th>
+                      <th className="px-3 py-2">Cat / Loc</th>
+                      <th className="px-3 py-2">Validation</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {importPreview.rows.map((r) => (
+                      <tr key={r.row_number}>
+                        <td className="px-3 py-2 font-mono">{r.row_number}</td>
+                        <td className="px-3 py-2">
+                          <span className="font-semibold">{r.name || "—"}</span>
+                          <span className="block font-mono text-[11px] text-slate-400">{r.serial_number || "No SN"}</span>
+                        </td>
+                        <td className="px-3 py-2 font-mono">{r.category_code || "—"} / {r.location_code || "—"}</td>
+                        <td className="px-3 py-2">
+                          {r.valid ? (
+                            <span className="font-semibold text-emerald-600">
+                              Valid{r.warnings.length > 0 ? ` (${r.warnings.join("; ")})` : ""}
+                            </span>
+                          ) : (
+                            <span className="font-medium text-red-600">{r.errors.join("; ")}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+                <div>
+                  {importPreview.error_count > 0 && (
+                    <Button type="button" variant="outline" size="sm" onClick={downloadErrorReport}>
+                      <Download className="h-3.5 w-3.5" /> Download Error Report CSV
+                    </Button>
+                  )}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Button type="button" variant="outline" onClick={() => setImportOpen(false)}>
+                    Cancel
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={importPreview.valid_count === 0 || !importPreview.confirm_token || importLoading}
+                    onClick={handleImportCommit}
+                  >
+                    <FileCheck2 className="h-4 w-4" /> Confirm &amp; Import {importPreview.valid_count} Valid Assets
+                  </Button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      </Modal>
+
+      {/* Data Quality Audit Modal */}
+      <Modal
+        open={dqOpen}
+        onClose={() => setDqOpen(false)}
+        title="Asset Data Quality Audit"
+        maxWidth="max-w-3xl"
+      >
+        {dqLoading || !dqResult ? (
+          <div className="py-10 text-center text-xs text-slate-500">Scanning active asset records...</div>
+        ) : (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2 sm:grid-cols-4 text-xs">
+              <div className="rounded border p-2.5 dark:border-slate-800">
+                <p className="text-slate-500">Assets Scanned</p>
+                <p className="text-lg font-bold">{dqResult.summary.total_assets_scanned}</p>
+              </div>
+              <div className="rounded border p-2.5 dark:border-slate-800">
+                <p className="text-slate-500">With Findings</p>
+                <p className="text-lg font-bold text-amber-600">{dqResult.summary.assets_with_issues}</p>
+              </div>
+              <div className="rounded border p-2.5 dark:border-slate-800">
+                <p className="text-slate-500">Warranty Issues</p>
+                <p className="text-lg font-bold">
+                  {dqResult.summary.invalid_warranty_dates + dqResult.summary.missing_warranty_dates}
+                </p>
+              </div>
+              <div className="rounded border p-2.5 dark:border-slate-800">
+                <p className="text-slate-500">Missing Owner / Dept</p>
+                <p className="text-lg font-bold">
+                  {dqResult.summary.missing_owner_on_working + dqResult.summary.missing_department_or_cost}
+                </p>
+              </div>
+            </div>
+
+            {dqResult.items.length === 0 ? (
+              <div className="rounded-lg bg-emerald-50 p-4 text-center text-xs font-medium text-emerald-700">
+                No data-quality issues detected across active assets.
+              </div>
+            ) : (
+              <div className="max-h-72 overflow-y-auto rounded-lg border border-slate-200 dark:border-slate-800">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b bg-slate-50 text-slate-500 dark:border-slate-800 dark:bg-slate-950">
+                    <tr>
+                      <th className="px-3 py-2">Asset</th>
+                      <th className="px-3 py-2">Location</th>
+                      <th className="px-3 py-2">Quality Findings</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {dqResult.items.map((item) => (
+                      <tr key={item.asset_id}>
+                        <td className="px-3 py-2">
+                          <Link to={`/assets/${item.asset_id}`} className="font-mono font-bold text-[#0066B3] hover:underline">
+                            {item.asset_id}
+                          </Link>
+                          <p className="text-[11px] text-slate-500">{item.name}</p>
+                        </td>
+                        <td className="px-3 py-2">{item.location_name}</td>
+                        <td className="px-3 py-2 text-amber-700 dark:text-amber-300">{item.issues.join(" • ")}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
 
       <Modal
         open={!!deleteTarget}

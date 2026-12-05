@@ -117,6 +117,8 @@ class MovementOut(BaseModel):
     approval_status: str
     reason: str
     remarks: str | None = None
+    decision_reason: str | None = None
+    decided_at: datetime | None = None
     created_at: datetime
 
 

@@ -30,6 +30,7 @@ from app.services.lifecycle import (
     LIFECYCLE_TO_ASSET_STATUS,
     TERMINAL_LIFECYCLE_STAGES,
     create_notification,
+    get_setting_float,
     log_audit,
     record_lifecycle_event,
     validate_lifecycle_transition,
@@ -319,8 +320,15 @@ def transition_asset_lifecycle(
         )
 
     role_name = current_user.role.name.upper()
-    requires_admin_approval = new_stage in {LifecycleStage.RETIRED.value, LifecycleStage.DISPOSED.value} and (
-        role_name != "ADMIN" or payload.require_approval
+    proc_threshold = get_setting_float(db, "procurement_approval_threshold_inr", 100000.0)
+    high_value_proc = (
+        new_stage == LifecycleStage.PROCURED.value
+        and asset.purchase_cost is not None
+        and float(asset.purchase_cost) >= proc_threshold
+    )
+    requires_admin_approval = (
+        (new_stage in {LifecycleStage.RETIRED.value, LifecycleStage.DISPOSED.value} and (role_name != "ADMIN" or payload.require_approval))
+        or (new_stage == LifecycleStage.PROCURED.value and role_name != "ADMIN" and (payload.require_approval or high_value_proc))
     )
 
     if payload.location_id:
@@ -473,9 +481,22 @@ def decide_lifecycle_request(
     ev.approved_by_name = current_user.full_name
 
     if payload.action == "REJECT":
+        reason_text = (payload.remarks or "").strip()
+        if len(reason_text) < 3:
+            raise HTTPException(status_code=400, detail="Rejection reason (minimum 3 characters) is required")
         ev.approval_status = "REJECTED"
-        if payload.remarks:
-            ev.remarks = f"{ev.remarks or ''}\nRejected: {payload.remarks}".strip()
+        ev.remarks = f"{ev.remarks or ''}\nRejected: {reason_text}".strip()
+        if ev.actor_id:
+            create_notification(
+                db,
+                title=f"Lifecycle Request Rejected: {asset.asset_id}",
+                message=f"Request to move {asset.asset_id} to {ev.new_stage} was rejected: {reason_text}",
+                notification_type="LIFECYCLE_REJECTED",
+                severity="WARNING",
+                entity_type="ASSET",
+                entity_id=asset.asset_id,
+                user_id=ev.actor_id,
+            )
         log_audit(
             db,
             user=current_user,
@@ -483,6 +504,7 @@ def decide_lifecycle_request(
             entity_type="ASSET",
             entity_id=asset.asset_id,
             summary=f"Rejected {ev.new_stage} request for {asset.asset_id}",
+            details={"reason": reason_text},
         )
         db.commit()
         return {"status": "REJECTED", "event": lifecycle_event_to_out(ev)}

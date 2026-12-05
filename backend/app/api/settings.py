@@ -1,13 +1,17 @@
 from fastapi import APIRouter, Depends, Query
+from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_roles
+from app.core.observability import monitor
 from app.core.ws import ws_manager
 from app.models.asset import AuditLog
-from app.models.core import SystemSetting, User
+from app.models.core import ScheduledJobRun, SystemSetting, User
 from app.schemas.master import SettingOut, SettingsBulkUpdate
 from app.services.lifecycle import log_audit
+from app.services.scheduler import alert_scheduler
 from app.services.seed import purge_operational_demo_records, seed_demo_data
 
 router = APIRouter(prefix="/api/settings", tags=["Settings & Audit"])
@@ -95,3 +99,46 @@ def purge_demo_data_endpoint(
         "message": "Demo operational records successfully purged. 20 official CMRL laptop assets verified in production state.",
         "purged_counts": counts,
     }
+
+
+@router.get("/telemetry")
+def get_operational_telemetry(
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("ADMIN")),
+):
+    db_ok = True
+    try:
+        db.execute(text("SELECT 1"))
+    except Exception:
+        db_ok = False
+        monitor.record_failure("DATABASE", "Admin telemetry DB probe failed")
+    return {
+        "app_env": settings.APP_ENV,
+        "database_connected": db_ok,
+        "scheduler_enabled": alert_scheduler.is_enabled(),
+        "metrics": monitor.snapshot(),
+    }
+
+
+@router.get("/scheduler-runs")
+def list_scheduler_runs(
+    limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    _: User = Depends(require_roles("ADMIN")),
+):
+    runs = db.query(ScheduledJobRun).order_by(ScheduledJobRun.started_at.desc(), ScheduledJobRun.id.desc()).limit(limit).all()
+    return [
+        {
+            "id": r.id,
+            "job_name": r.job_name,
+            "trigger_type": r.trigger_type,
+            "status": r.status,
+            "attempt_count": r.attempt_count,
+            "alerts_generated": r.alerts_generated,
+            "duration_ms": r.duration_ms,
+            "error_message": r.error_message,
+            "started_at": r.started_at,
+            "finished_at": r.finished_at,
+        }
+        for r in runs
+    ]

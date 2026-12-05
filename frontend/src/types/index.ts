@@ -105,6 +105,10 @@ export interface User {
     metro_line: string;
   } | null;
   is_active: boolean;
+  must_change_password?: boolean;
+  mfa_enabled?: boolean;
+  locked_until?: string | null;
+  password_changed_at?: string | null;
   last_login_at?: string | null;
   created_at: string;
 }
@@ -358,6 +362,9 @@ export interface BudgetPlan {
   created_by_name?: string | null;
   approved_by_name?: string | null;
   approved_at?: string | null;
+  rejected_by_name?: string | null;
+  rejected_at?: string | null;
+  decision_reason?: string | null;
   metrics: {
     period_start: string;
     period_end: string;
@@ -477,6 +484,8 @@ export interface AssetMovement {
   approval_status: "PENDING" | "APPROVED" | "REJECTED" | "COMPLETED";
   reason: string;
   remarks?: string | null;
+  decision_reason?: string | null;
+  decided_at?: string | null;
   created_at: string;
 }
 

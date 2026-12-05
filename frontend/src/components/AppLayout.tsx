@@ -127,6 +127,12 @@ export function AppLayout() {
 
   return (
     <div className="flex min-h-screen bg-slate-50 text-slate-900 dark:bg-slate-950 dark:text-slate-100">
+      <a
+        href="#main-content"
+        className="sr-only focus:not-sr-only focus:fixed focus:left-4 focus:top-4 focus:z-50 focus:rounded-lg focus:bg-[#0066B3] focus:px-3 focus:py-2 focus:text-xs focus:font-semibold focus:text-white focus:shadow-lg"
+      >
+        Skip to main content
+      </a>
       {/* Mobile Sidebar Backdrop */}
       {sidebarOpen && (
         <div
@@ -153,7 +159,9 @@ export function AppLayout() {
             </div>
           </Link>
           <button
+            type="button"
             onClick={() => setSidebarOpen(false)}
+            aria-label="Close navigation menu"
             className="rounded p-1 text-slate-400 hover:bg-white/10 lg:hidden"
           >
             <X className="h-5 w-5" />
@@ -179,7 +187,7 @@ export function AppLayout() {
           </div>
         )}
 
-        <nav className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
+        <nav aria-label="Primary navigation" className="flex-1 space-y-5 overflow-y-auto px-3 py-4">
           {NAV_GROUPS.map((group) => {
             const visibleItems = group.items.filter(
               (item) => !item.roles || (user && item.roles.includes(user.role.name))
@@ -239,7 +247,9 @@ export function AppLayout() {
         <header className="no-print sticky top-0 z-20 flex h-16 items-center justify-between gap-4 border-b border-slate-200 bg-white/95 px-4 backdrop-blur-xs dark:border-slate-800 dark:bg-slate-900/95 sm:px-6">
           <div className="flex flex-1 items-center gap-3">
             <button
+              type="button"
               onClick={() => setSidebarOpen(true)}
+              aria-label="Open navigation menu"
               className="rounded-lg p-2 text-slate-600 hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-slate-800 lg:hidden"
             >
               <Menu className="h-5 w-5" />
@@ -250,6 +260,7 @@ export function AppLayout() {
               <Search className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-slate-400" />
               <input
                 type="text"
+                aria-label="Global search for assets, tickets, or locations"
                 value={searchTerm}
                 onChange={(e) => setSearchTerm(e.target.value)}
                 placeholder="Search laptops, staff, serial no., or floor..."
@@ -358,8 +369,10 @@ export function AppLayout() {
           <div className="flex items-center gap-2 sm:gap-3">
             {/* Theme Toggle */}
             <button
+              type="button"
               onClick={toggleTheme}
               title="Toggle light/dark mode"
+              aria-label={`Switch to ${theme === "light" ? "dark" : "light"} mode`}
               className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
             >
               {theme === "light" ? <Moon className="h-4 w-4" /> : <Sun className="h-4 w-4" />}
@@ -368,7 +381,10 @@ export function AppLayout() {
             {/* Notifications Dropdown */}
             <div className="relative">
               <button
+                type="button"
                 onClick={() => setNotifOpen((v) => !v)}
+                aria-label={`Notifications (${unreadCount} unread)`}
+                aria-expanded={notifOpen}
                 className="relative rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-100 dark:border-slate-700 dark:text-slate-300 dark:hover:bg-slate-800"
               >
                 <Bell className="h-4 w-4" />
@@ -395,8 +411,9 @@ export function AppLayout() {
                       <p className="p-4 text-center text-xs text-slate-500">No notifications.</p>
                     ) : (
                       notifications.slice(0, 12).map((n) => (
-                        <div
+                        <button
                           key={n.id}
+                          type="button"
                           onClick={async () => {
                             await markRead(n.id);
                             setNotifOpen(false);
@@ -417,7 +434,7 @@ export function AppLayout() {
                             }
                           }}
                           className={cn(
-                            "cursor-pointer px-4 py-3 text-xs transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50",
+                            "block w-full cursor-pointer px-4 py-3 text-left text-xs transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/50",
                             !n.is_read && "bg-sky-50/50 dark:bg-sky-950/20"
                           )}
                         >
@@ -438,7 +455,7 @@ export function AppLayout() {
                           </div>
                           <p className="mt-1 text-slate-600 dark:text-slate-300">{n.message}</p>
                           <p className="mt-1 text-[10px] text-slate-400">{formatDateTime(n.created_at)}</p>
-                        </div>
+                        </button>
                       ))
                     )}
                   </div>
@@ -456,11 +473,13 @@ export function AppLayout() {
                   </p>
                 </div>
                 <button
+                  type="button"
                   onClick={() => {
                     logout();
                     navigate("/login");
                   }}
                   title="Sign out"
+                  aria-label="Sign out"
                   className="rounded-lg border border-slate-200 p-2 text-slate-500 hover:bg-red-50 hover:text-red-600 dark:border-slate-700 dark:hover:bg-red-950/40"
                 >
                   <LogOut className="h-4 w-4" />
@@ -470,8 +489,12 @@ export function AppLayout() {
           </div>
         </header>
 
+        <div aria-live="polite" className="sr-only">
+          {unreadCount > 0 ? `${unreadCount} unread IT asset alerts.` : ""}
+        </div>
+
         {/* Page Body */}
-        <main className="flex-1 p-4 sm:p-6">
+        <main id="main-content" tabIndex={-1} className="flex-1 p-4 focus:outline-none sm:p-6">
           <Outlet />
         </main>
       </div>

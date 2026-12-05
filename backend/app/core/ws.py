@@ -1,9 +1,12 @@
 import asyncio
 import json
+import logging
 from datetime import datetime, timezone
 from typing import Any
 
 from fastapi import WebSocket
+
+from app.core.observability import app_logger, log_structured, monitor
 
 
 class WebSocketManager:
@@ -35,8 +38,10 @@ class WebSocketManager:
         for ws in targets:
             try:
                 await ws.send_text(payload)
-            except Exception:
+            except Exception as exc:
                 stale.append(ws)
+                monitor.record_failure("NOTIFICATION", f"WebSocket delivery failed: {type(exc).__name__}")
+                log_structured(app_logger, logging.WARNING, "WebSocket broadcast send failed", error=type(exc).__name__)
 
         if stale:
             async with self._lock:

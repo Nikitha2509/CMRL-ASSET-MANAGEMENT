@@ -7,9 +7,21 @@ from sqlalchemy.orm import Session, joinedload
 
 from app.core.database import get_db
 from app.core.security import decode_access_token
-from app.models.core import User
+from app.models.core import RevokedToken, User
 
 bearer_scheme = HTTPBearer(auto_error=False)
+
+
+def _is_token_valid_for_user(payload: dict, user: User | None, db: Session) -> bool:
+    if not user or not user.is_active:
+        return False
+    token_ver = payload.get("tv")
+    if token_ver is not None and int(token_ver) != int(user.token_version or 1):
+        return False
+    jti = payload.get("jti")
+    if jti and db.query(RevokedToken.id).filter(RevokedToken.jti == jti).first() is not None:
+        return False
+    return True
 
 
 def get_current_user(
@@ -42,10 +54,11 @@ def get_current_user(
         .filter(User.id == user_id)
         .first()
     )
-    if not user or not user.is_active:
+    if not _is_token_valid_for_user(payload, user, db):
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="User account is inactive or does not exist",
+            detail="Session expired, revoked, or account is inactive",
+            headers={"WWW-Authenticate": "Bearer"},
         )
     return user
 
@@ -60,6 +73,8 @@ def get_user_from_token(token: str, db: Session) -> User | None:
             .filter(User.id == user_id, User.is_active.is_(True))
             .first()
         )
+        if not _is_token_valid_for_user(payload, user, db):
+            return None
         return user
     except Exception:
         return None

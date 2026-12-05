@@ -35,6 +35,9 @@ class BudgetPlan(Base):
     created_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
     approved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    rejected_by: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)
+    rejected_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    decision_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
 
@@ -42,6 +45,7 @@ class BudgetPlan(Base):
     category: Mapped["AssetCategory | None"] = relationship("AssetCategory")  # type: ignore[name-defined]
     creator: Mapped["User | None"] = relationship("User", foreign_keys=[created_by])  # type: ignore[name-defined]
     approver: Mapped["User | None"] = relationship("User", foreign_keys=[approved_by])  # type: ignore[name-defined]
+    rejector: Mapped["User | None"] = relationship("User", foreign_keys=[rejected_by])  # type: ignore[name-defined]
     line_items: Mapped[list["BudgetLineItem"]] = relationship(
         "BudgetLineItem", back_populates="budget_plan", cascade="all, delete-orphan"
     )

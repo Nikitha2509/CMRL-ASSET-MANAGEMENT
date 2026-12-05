@@ -1,9 +1,10 @@
 from contextlib import asynccontextmanager
+import logging
 import os
 
-from fastapi import Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from sqlalchemy import func, inspect, text
 from sqlalchemy.orm import Session
@@ -29,12 +30,15 @@ from app.api import (
 from app.core.config import BASE_DIR, settings
 from app.core.database import Base, SessionLocal, engine, get_db, normalize_database_url
 from app.core.deps import get_user_from_token
+from app.core.observability import SecurityHeadersAndLoggingMiddleware, app_logger, log_structured, monitor
 from app.core.ws import ws_manager
+from app.services.scheduler import alert_scheduler
 from app.services.seed import seed_demo_data
 
 
 @asynccontextmanager
 async def lifespan(_app: FastAPI):
+    settings.validate_production_security()
     # Ensure storage directories exist
     _ = settings.upload_path
     _ = settings.qr_path
@@ -57,7 +61,11 @@ async def lifespan(_app: FastAPI):
             seed_demo_data(db, force=(asset_count == 0 or has_legacy))
     finally:
         db.close()
-    yield
+    await alert_scheduler.start()
+    try:
+        yield
+    finally:
+        await alert_scheduler.stop()
 
 
 app = FastAPI(
@@ -74,6 +82,25 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+app.add_middleware(SecurityHeadersAndLoggingMiddleware)
+
+
+@app.exception_handler(Exception)
+async def safe_unhandled_exception_handler(request: Request, exc: Exception):
+    req_id = getattr(request.state, "request_id", "unknown")
+    monitor.record_failure("SERVER", f"Unhandled {type(exc).__name__} on {request.url.path}")
+    log_structured(
+        app_logger,
+        logging.ERROR,
+        "Unhandled server error",
+        request_id=req_id,
+        path=request.url.path,
+        error=type(exc).__name__,
+    )
+    return JSONResponse(
+        status_code=500,
+        content={"detail": "An unexpected internal error occurred.", "request_id": req_id},
+    )
 
 # Mount static storage for QR images and uploaded attachments
 app.mount("/static/uploads", StaticFiles(directory=str(settings.upload_path)), name="uploads")
@@ -106,11 +133,12 @@ def health_check(db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
         inspector = inspect(db.get_bind())
-        tables = sorted(inspector.get_table_names())
+        tables = inspector.get_table_names()
         alembic_rev = None
         if "alembic_version" in tables:
             alembic_rev = db.execute(text("SELECT version_num FROM alembic_version LIMIT 1")).scalar()
     except Exception as exc:
+        monitor.record_failure("DATABASE", f"Health check failed: {type(exc).__name__}")
         raise HTTPException(
             status_code=503,
             detail={"status": "unhealthy", "service": "cmrl-itam-api", "database": dialect, "database_connected": False},
@@ -118,12 +146,30 @@ def health_check(db: Session = Depends(get_db)):
     return {
         "status": "healthy",
         "service": "cmrl-itam-api",
+        "environment": settings.APP_ENV,
         "database": dialect,
         "database_connected": True,
         "tables_count": len(tables),
-        "tables": tables,
         "alembic_revision": alembic_rev,
     }
+
+
+@app.get("/api/ready")
+def readiness_check(db: Session = Depends(get_db)):
+    try:
+        db.execute(text("SELECT 1"))
+        tables = set(inspect(db.get_bind()).get_table_names())
+        required = {"users", "roles", "assets", "system_settings"}
+        missing = sorted(required - tables)
+        if missing:
+            raise RuntimeError(f"Missing tables: {', '.join(missing)}")
+    except Exception as exc:
+        monitor.record_failure("DATABASE", f"Readiness check failed: {type(exc).__name__}")
+        raise HTTPException(
+            status_code=503,
+            detail={"status": "not_ready", "database_connected": False},
+        ) from exc
+    return {"status": "ready", "database_connected": True}
 
 
 @app.websocket("/ws/live")

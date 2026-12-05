@@ -1,64 +1,68 @@
 # CMRL Nandanam Head Office — IT Asset Management & Monitoring System (CMRL ITAM)
 
-> **Prototype Disclaimer:** This application is an internal enterprise IT Asset Management & Monitoring prototype scoped specifically for **Chennai Metro Rail Limited (CMRL) Head Office (MetroS, Anna Salai, Nandanam, Chennai)**. All seeded HQ zones, employee accounts, serial numbers, and asset records are fictional demonstration data. It does not claim production approval, official CMRL endorsement, or connection to live railway or corporate infrastructure.
+> **Prototype & Scope Notice:** This application is an internal IT Asset Management & Monitoring prototype scoped for **Chennai Metro Rail Limited (CMRL) Head Office (MetroS, Anna Salai, Nandanam, Chennai)**. It includes security, scheduling, backup, import, approval, and CI improvements, **but has not undergone formal external penetration testing or a production security certification audit**, and is not connected to live corporate SSO, SMTP/SMS gateways, or ERP systems.
 
-## Overview
+## Implemented Capabilities
 
-CMRL ITAM centralizes IT asset registration, permanent QR identification, location tracking, maintenance ticketing, spare inventory control, inter-floor transfers, and operational analytics exclusively across **CMRL Nandanam Head Office** floors, wings, Central IT Store, Helpdesk Repair Lab, and MetroS Data Centre.
+- **Role-Validated Authentication & Account Security:**
+  - Four-tab role-validated login (`User`, `Store Keeper`, `Technician`, `Admin`) backed by JWT (`HS256`), `bcrypt` password hashing, and server-side RBAC (`ADMIN`, `TECHNICIAN`, `STORE_KEEPER`, `FINANCE`, `VIEWER`).
+  - Sliding-window IP & per-account login rate limiting (`429`) and automatic temporary account lockout after repeated invalid attempts (`423`), with Admin unlock (`POST /api/users/{id}/unlock`).
+  - Password strength validation, self-service password change (`POST /api/auth/change-password`), Admin password reset with forced change flag (`POST /api/users/{id}/reset-password`), single-session token revocation (`POST /api/auth/logout`), all-session revocation (`POST /api/auth/logout-all` via `token_version`), and optional TOTP two-factor authentication (`/api/auth/mfa/*`).
+  - Security headers (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, `Permissions-Policy`, `Cache-Control: no-store` on auth routes) and production `JWT_SECRET_KEY` startup validation when `APP_ENV=production`.
+- **Monitoring, Health Checks & Background Alert Scheduler:**
+  - Structured JSON logging (`X-Request-ID`, latency, status, automatic redaction of passwords/tokens/OTP secrets).
+  - `/api/health` (minimal DB + Alembic status without schema disclosure), `/api/ready`, and Admin-only `/api/settings/telemetry` + `/api/settings/scheduler-runs`.
+  - Non-blocking background alert scheduler (`app/services/scheduler.py`) running on a configurable interval (`alert_scan_interval_minutes`) with retry logic, deduplicated notifications, failure counters, and persisted `scheduled_job_runs` history, plus manual trigger (`POST /api/notifications/scan-alerts`).
+- **Asset Register, QR Labels, Bulk CSV/Excel Import & Data Quality:**
+  - Seeded with 20 official CMRL laptop records (`CMRL-LAPTOP-001`–`020`) and auto-generated `CMRL-IT-<CATEGORY>-<NNNN>` IDs for newly registered equipment, PNG QR codes, and QR Scanner (`/scanner`).
+  - Controlled two-step bulk `.csv`/`.xlsx` import (`POST /api/assets/import/preview` -> signed batch `confirm_token` -> `POST /api/assets/import/commit`) with duplicate/date/reference validation, bounded size/rows (10 MB, 500 rows), downloadable error report CSV, and `BULK_ASSET_IMPORT` audit records.
+  - Active asset data-quality audit (`GET /api/assets/data-quality`) checking missing/duplicate serials, warranty date consistency, missing custodians, and status/lifecycle mismatches.
+- **Controlled Lifecycle, Service History, Warranty, Spares, Approvals & Budgets:**
+  - 12-stage procurement-to-disposal lifecycle (`PLANNED` -> `DISPOSED`/`LOST`), disposal checklists, and PDF Disposition Certificates.
+  - Service History (`CMRL-SRV-NNNN`), automatic ticket-to-service-record linking, configurable warranty warning windows (`warranty_alert_days`), and spare parts SKU tracking (`CMRL-SPR-...`).
+  - Approval workflows with requester/approver timestamps and required rejection reasons across high-value asset transfers (`transfer_approval_threshold_inr`), high-value procurement/retirement/disposal (`procurement_approval_threshold_inr`), spare stock adjustments, and budget plans (with optional `enforce_budget_dual_control` and `POST /api/budgets/{id}/reject`).
+- **Reports, Accessibility & Backup Scripts:**
+  - 19 report types exportable to CSV, Excel (`.xlsx`), and PDF (`.pdf`).
+  - Keyboard-accessible modals (`Escape` + `role="dialog"` + `aria-modal`), skip-to-content link, `focus-visible` outlines, `aria-live` alert counts, and responsive layouts.
+  - Cross-platform `scripts/backup_itam.py` and `scripts/restore_itam.py` supporting SQLite online backup, PostgreSQL `pg_dump`/`pg_restore`, storage zipping, SHA-256 verification, and safe pre-restore snapshots.
 
-### Key Capabilities
-- **CMRL Nandanam HQ Asset Monitor (Live Dashboard):** Interactive floor-by-floor building & fiber-riser schematic covering **Nandanam Head Office (`5F` to `GF` + `B1` Data Centre)**:
-  - `5F` Executive Boardrooms & Operations Planning Wing
-  - `4F` Engineering & Systems Wing + Telecom & Surveillance NOC
-  - `3F` HR & Corporate Admin Wing + Finance & Procurement Wing
-  - `2F` IT Helpdesk & Repair Lab + **HQ Central IT Store** (`HQ-2F-STR`)
-  - `GF` Main Lobby Reception & Security IT + `B1` **MetroS Data Centre Core** (`HQ-B1-DC`)
-  - Dynamic heatmap toggles (**Asset Health View**, **Fault Density View**, **Warranty Expiry View**), clickable zone inspection panel, live counters, and live activity ticker backed by WebSockets (`/ws/live`).
-- **Permanent Asset Identity & QR Labels:** Auto-generated permanent IDs (`CMRL-IT-<CATEGORY>-<NNNN>`, e.g., `CMRL-IT-LAP-0001`), PNG QR codes, printable asset tags, and camera/file/ID QR Scanner (`/scanner`).
-- **Controlled Asset Lifecycle (`PLANNED` → `DISPOSED`):** 12-stage procurement-to-disposal FSM (`PLANNED`, `PROCUREMENT_REQUESTED`, `PROCURED`, `RECEIVED`, `IN_STORE`, `ASSIGNED`, `WORKING`, `UNDER_REPAIR`, `DAMAGED`, `RETIRED`, `DISPOSED`, `LOST`), role-based retirement/disposal approvals, decommissioning checklist, printable PDF Asset Disposition Certificates, immutable `status_history` & `asset_lifecycle_events`, and unified **Asset Journey** timeline.
-- **Comprehensive Service History (`CMRL-SRV-NNNN`):** Inspection, preventive maintenance, repair, component replacement, warranty claim, cleaning, calibration, software update, and disposal records with labor/parts/total costs, downtime tracking, next scheduled service dates, attachments, automatic linkage from maintenance tickets, and CSV/Excel/PDF exports.
-- **Warranty Tracking & Configurable Alerts:** Provider, type, coverage, contact, claim reference, and contract attachments; configurable alert periods (30, 60, 90, or custom days via `warranty_alert_days`), deduplicated expiring and expired warranty notifications (excluding retired/disposed/archived assets), and warranty expiry reporting.
-- **Fault & Maintenance Ticketing (`CMRL-TKT-NNNN`):** Fault reporting, SLA tracking, overdue alerts, technician task acceptance, Repair Workspace with compatible spare parts selection/reservation, repair notes, and automatic asset status & service-history synchronization.
-- **Spare Parts Inventory (`CMRL-SPR-...` / `CMRL-SPT-NNNN`):** Dedicated SKU catalog, spare categories, part-to-model compatibility, stock-in/out/issue/return/reserve/adjustment/transfer/scrap operations, negative-stock guards, Admin approvals, low-stock & reorder alerts, and inventory valuation.
-- **Budget Forecasting (`CMRL-BGT-YYYY-NN`) & Replacement Cost Estimation:** Annual and quarterly capex/opex budgets (procurement, maintenance, replacement, spare parts, warranty renewals) with versioning/approvals, multi-year scenario modeling, rule-based replacement candidate scoring, cost overrides, and one-click replacement requisitions.
-- **Inventory & Central IT Store Management (`HQ-2F-STR`):** Category stock levels across 8 categories (`LAP`, `PC`, `SW`, `CCTV`, `UPS`, `PRN`, `SRV`, `OTH`), configurable low-stock thresholds, Issue & Return workflows.
-- **Asset Movements (`CMRL-MOV-NNNN`):** Inter-floor and inter-wing transfers within Nandanam HQ preserving permanent Asset IDs, with optional Admin approval workflow.
-- **Reports & Analytics:** Interactive Recharts visualizations + 19 report types (including **Service History**, **Inspection Schedules**, **Lifecycle & Disposal**, **Spare Parts Stock & Usage**, **Budget Forecasts & Variance**, **Replacement Candidates**, **Maintenance Downtime**, and **Floor / Zone-wise Asset Report**) exportable to **CSV**, **Excel (`.xlsx`)**, and **PDF (`.pdf`)**.
-- **RBAC & Audit Logging:** Backend-enforced permissions across `ADMIN`, `TECHNICIAN`, `STORE_KEEPER`, `FINANCE`, and `VIEWER` roles with JWT authentication and bcrypt password hashing.
+## Proposed / Future Work (Not Currently Implemented)
+
+- Enterprise SSO / LDAP / Active Directory authentication bridge.
+- External SMTP email and SMS gateway delivery (currently local in-app notifications + WebSocket broadcasts only).
+- External Prometheus/OpenTelemetry metrics collector, SIEM log shipping, and horizontal multi-worker distributed locking for scheduled jobs.
+- Formal third-party penetration testing and production security certification.
 
 ## Technology Stack
-- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons, Recharts, React Router, React Hook Form + Zod, Axios, `qrcode.react`, `html5-qrcode`
-- **Backend:** Python 3.12, FastAPI, SQLAlchemy 2.0 ORM, Alembic migrations, PyJWT, bcrypt, qrcode, openpyxl, reportlab, WebSockets
-- **Database:** PostgreSQL 16 (production / Docker configuration) with zero-config local SQLite fallback (`sqlite:///./cmrl_itam.db`) for immediate local development.
 
-## Local Development Demo Credentials
+- **Frontend:** React 18, TypeScript, Vite, Tailwind CSS, Lucide Icons, Recharts, React Router, Axios, `qrcode.react`, `html5-qrcode`
+- **Backend:** Python 3.11+, FastAPI, SQLAlchemy 2.0 ORM, Alembic migrations, PyJWT, bcrypt, openpyxl, reportlab, WebSockets
+- **Database:** PostgreSQL 16 (production / Docker configuration) with zero-config local SQLite (`backend/cmrl_itam.db`) for development.
 
-> **Note:** Demo credentials below are provided strictly in local development documentation for prototype evaluation.
+## Local Development Demo Accounts
 
-| Role | Username | Password | Access Scope |
+> Provided strictly for local development and evaluation. Change or disable default accounts before any shared or staging deployment.
+
+| Role | Username | Password | Login Tab |
 |---|---|---|---|
-| **ADMIN** | `admin` | `CmrlAdmin@2026` | Full system access, approvals, HQ zones, users, settings |
-| **TECHNICIAN** | `tech` | `CmrlTech@2026` | 2F IT Helpdesk & Repair Lab technician; tickets & repair logs |
-| **TECHNICIAN (2)** | `tech2` | `CmrlTech@2026` | 4F Telecom & NOC technician |
-| **STORE KEEPER** | `store` | `CmrlStore@2026` | 2F Central IT Store inventory, stock-in, issue/return & transfers |
-| **VIEWER / MGMT** | `viewer` | `CmrlViewer@2026` | Read-only executive dashboard, asset details, reports & exports |
+| **ADMIN** | `admin` | `CmrlAdmin@2026` | Admin |
+| **TECHNICIAN** | `tech` / `tech2` | `CmrlTech@2026` | Technician |
+| **STORE KEEPER** | `store` | `CmrlStore@2026` | Store Keeper |
+| **VIEWER / MGMT** | `viewer` | `CmrlViewer@2026` | User |
 
-## Quick Start (Local Development)
+## Quick Start & Verification
 
-See [SETUP.md](./SETUP.md) for complete installation, PostgreSQL configuration, Alembic migrations, and testing commands.
+See [SETUP.md](./SETUP.md) for environment variables, PostgreSQL setup, backup/restore procedures, security requirements, and CI commands.
 
-### 1. Start Backend API
 ```powershell
+# Backend tests & migrations
 cd backend
 .\.venv\Scripts\python.exe -m alembic upgrade head
-.\.venv\Scripts\python.exe seed_db.py
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
+.\.venv\Scripts\python.exe -m pytest -v
 
-### 2. Start Frontend UI
-```powershell
-cd frontend
-npm run dev
+# Frontend checks & unit tests
+cd ..\frontend
+npm run lint
+npm test
+npm run build
 ```
-
-Open `http://localhost:5173` in your browser.

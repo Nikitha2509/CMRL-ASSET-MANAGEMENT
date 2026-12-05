@@ -6,6 +6,7 @@ class LoginRequest(BaseModel):
     username: str = Field(..., min_length=2, max_length=150)
     password: str = Field(..., min_length=4, max_length=128)
     expected_role: str | None = Field(default=None, max_length=40)
+    otp_code: str | None = Field(default=None, max_length=12)
 
 
 class RoleSummary(BaseModel):
@@ -43,6 +44,10 @@ class UserOut(BaseModel):
     department: DepartmentSummary | None = None
     location: LocationMini | None = None
     is_active: bool
+    must_change_password: bool = False
+    mfa_enabled: bool = False
+    locked_until: datetime | None = None
+    password_changed_at: datetime | None = None
     last_login_at: datetime | None = None
     created_at: datetime
 
@@ -76,3 +81,28 @@ class UserUpdate(BaseModel):
     location_id: int | None = None
     is_active: bool | None = None
     password: str | None = Field(default=None, min_length=6, max_length=128)
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str = Field(..., min_length=4, max_length=128)
+    new_password: str = Field(..., min_length=8, max_length=128)
+
+
+class AdminResetPasswordRequest(BaseModel):
+    new_password: str = Field(..., min_length=8, max_length=128)
+    require_change: bool = True
+
+
+class MfaSetupResponse(BaseModel):
+    secret: str
+    otpauth_uri: str
+
+
+class MfaVerifyRequest(BaseModel):
+    secret: str = Field(..., min_length=16, max_length=64)
+    otp_code: str = Field(..., min_length=6, max_length=12)
+
+
+class MfaDisableRequest(BaseModel):
+    password: str = Field(..., min_length=4, max_length=128)
+    otp_code: str | None = Field(default=None, max_length=12)

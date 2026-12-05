@@ -11,7 +11,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
-import { CheckCircle2, CopyPlus, Download, FileSpreadsheet, FileText, Plus, Printer, Send } from "lucide-react";
+import { CheckCircle2, CopyPlus, Download, FileSpreadsheet, FileText, Plus, Printer, Send, XCircle } from "lucide-react";
 import { api, downloadAuthorizedFile, getApiErrorMessage } from "@/api/client";
 import { Button, Card, Input, Modal, PageHeader, Select, Textarea } from "@/components/ui";
 import { useAuth } from "@/context/AuthContext";
@@ -64,6 +64,9 @@ export function BudgetsPage() {
   const [growthRate, setGrowthRate] = useState("3");
   const [notes, setNotes] = useState("");
   const [formErr, setFormErr] = useState("");
+  const [rejectPlan, setRejectPlan] = useState<BudgetPlan | null>(null);
+  const [rejectReason, setRejectReason] = useState("");
+  const [workflowErr, setWorkflowErr] = useState("");
 
   const fetchBudgets = useCallback(async () => {
     setLoading(true);
@@ -131,9 +134,30 @@ export function BudgetsPage() {
   };
 
   const handleWorkflow = async (planId: number, action: "submit" | "approve" | "revise") => {
-    await api.post(`/budgets/${planId}/${action}`);
-    setNotice(`Budget ${action} action completed.`);
-    fetchBudgets();
+    setWorkflowErr("");
+    try {
+      await api.post(`/budgets/${planId}/${action}`);
+      setNotice(`Budget ${action} action completed.`);
+      fetchBudgets();
+    } catch (err) {
+      setWorkflowErr(getApiErrorMessage(err, `Failed to ${action} budget plan`));
+    }
+  };
+
+  const handleRejectBudget = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!rejectPlan) return;
+    setWorkflowErr("");
+    try {
+      await api.post(`/budgets/${rejectPlan.id}/reject`, { reason: rejectReason });
+      const code = rejectPlan.budget_code;
+      setRejectPlan(null);
+      setRejectReason("");
+      setNotice(`Budget ${code} rejected with audit reason.`);
+      fetchBudgets();
+    } catch (err) {
+      setWorkflowErr(getApiErrorMessage(err, "Failed to reject budget plan"));
+    }
   };
 
   const handleExport = async (fmt: "csv" | "xlsx" | "pdf") => {
@@ -185,8 +209,13 @@ export function BudgetsPage() {
       />
 
       {notice && (
-        <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
+        <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-800 dark:border-emerald-900 dark:bg-emerald-950/30 dark:text-emerald-200">
           {notice}
+        </div>
+      )}
+      {workflowErr && (
+        <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-xs font-medium text-red-700 dark:border-red-900 dark:bg-red-950/30 dark:text-red-300">
+          {workflowErr}
         </div>
       )}
 
@@ -395,7 +424,14 @@ export function BudgetsPage() {
                     <td className={cn("px-4 py-3 font-mono font-bold", p.metrics.variance >= 0 ? "text-emerald-600" : "text-red-600")}>
                       {formatCurrencyINR(p.metrics.variance)}
                     </td>
-                    <td className="px-4 py-3 font-semibold">{p.status}</td>
+                    <td className="px-4 py-3">
+                      <span className="font-semibold">{p.status}</span>
+                      {p.decision_reason && (
+                        <p className="mt-0.5 text-[11px] text-slate-400 truncate max-w-[160px]" title={p.decision_reason}>
+                          {p.decision_reason}
+                        </p>
+                      )}
+                    </td>
                     {canManage && (
                       <td className="px-4 py-3 text-right" onClick={(e) => e.stopPropagation()}>
                         <div className="inline-flex gap-1">
@@ -405,9 +441,22 @@ export function BudgetsPage() {
                             </Button>
                           )}
                           {(p.status === "DRAFT" || p.status === "SUBMITTED") && (
-                            <Button size="sm" variant="secondary" onClick={() => handleWorkflow(p.id, "approve")}>
-                              <CheckCircle2 className="h-3 w-3" /> Approve
-                            </Button>
+                            <>
+                              <Button size="sm" variant="secondary" onClick={() => handleWorkflow(p.id, "approve")}>
+                                <CheckCircle2 className="h-3 w-3" /> Approve
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="danger"
+                                onClick={() => {
+                                  setRejectPlan(p);
+                                  setRejectReason("");
+                                  setWorkflowErr("");
+                                }}
+                              >
+                                <XCircle className="h-3 w-3" /> Reject
+                              </Button>
+                            </>
                           )}
                           {p.status === "APPROVED" && (
                             <Button size="sm" variant="outline" onClick={() => handleWorkflow(p.id, "revise")}>
@@ -510,6 +559,33 @@ export function BudgetsPage() {
           <div className="flex justify-end gap-2 pt-2">
             <Button type="button" variant="outline" onClick={() => setCreateOpen(false)}>Cancel</Button>
             <Button type="submit">Create Budget Plan</Button>
+          </div>
+        </form>
+      </Modal>
+
+      <Modal open={!!rejectPlan} onClose={() => setRejectPlan(null)} title={`Reject Budget — ${rejectPlan?.budget_code || ""}`}>
+        <form onSubmit={handleRejectBudget} className="space-y-3">
+          {workflowErr && <div className="rounded bg-red-50 p-2 text-xs text-red-700">{workflowErr}</div>}
+          <div>
+            <label htmlFor="budget-reject-reason" className="mb-1 block text-xs font-semibold">
+              Rejection Reason *
+            </label>
+            <Textarea
+              id="budget-reject-reason"
+              required
+              rows={3}
+              value={rejectReason}
+              onChange={(e) => setRejectReason(e.target.value)}
+              placeholder="Explain why this budget plan requires revision..."
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button type="button" variant="outline" onClick={() => setRejectPlan(null)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="danger">
+              Confirm Rejection
+            </Button>
           </div>
         </form>
       </Modal>
