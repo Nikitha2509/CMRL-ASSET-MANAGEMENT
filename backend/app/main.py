@@ -23,7 +23,6 @@ from app.api import (
     reports,
     service_history,
     settings as settings_api,
-    spare_parts,
     tickets,
     users,
 )
@@ -119,7 +118,6 @@ app.include_router(users.router)
 app.include_router(notifications.router)
 app.include_router(settings_api.router)
 app.include_router(service_history.router)
-app.include_router(spare_parts.router)
 app.include_router(lifecycle.router)
 app.include_router(budgets.router)
 app.include_router(replacement.router)

@@ -7,7 +7,6 @@ from app.models.asset import Asset, AssetCategory, AssetLifecycleEvent
 from app.models.budget import BudgetPlan
 from app.models.operations import MaintenanceTicket
 from app.models.service_history import ServiceEvent
-from app.models.spare_parts import SparePart
 from app.services.budget import compute_budget_actuals_and_forecast
 from app.services.lifecycle import create_notification, get_setting_float
 from app.services.replacement import analyze_asset_replacement, get_replacement_rules
@@ -110,42 +109,6 @@ def run_full_alert_scan(db: Session) -> dict[str, Any]:
             if n:
                 created_total += 1
 
-    spare_parts = db.query(SparePart).filter(SparePart.is_active.is_(True)).all()
-    low_spares = 0
-    reorder_spares = 0
-    for sp in spare_parts:
-        avail = sp.available_quantity
-        if avail <= sp.minimum_stock:
-            low_spares += 1
-            n = create_notification(
-                db,
-                title=f"Low Spare Part Stock: {sp.sku}",
-                message=f"{sp.name} ({sp.sku}) available qty {avail} <= minimum {sp.minimum_stock}.",
-                notification_type="LOW_STOCK",
-                severity="WARNING" if avail > 0 else "CRITICAL",
-                entity_type="SPARE_PART",
-                entity_id=sp.sku,
-                target_role="STORE_KEEPER",
-                dedup_key=f"LOW_SPARE:{sp.sku}:{avail}",
-            )
-            if n:
-                created_total += 1
-        elif avail <= sp.reorder_quantity:
-            reorder_spares += 1
-            n = create_notification(
-                db,
-                title=f"Spare Reorder Point Reached: {sp.sku}",
-                message=f"{sp.name} ({sp.sku}) available qty {avail} reached reorder point {sp.reorder_quantity}.",
-                notification_type="REORDER_ALERT",
-                severity="INFO",
-                entity_type="SPARE_PART",
-                entity_id=sp.sku,
-                target_role="STORE_KEEPER",
-                dedup_key=f"REORDER_SPARE:{sp.sku}:{avail}",
-            )
-            if n:
-                created_total += 1
-
     # 5. Budget threshold alerts
     budget_thresh_pct = get_setting_float(db, "budget_alert_threshold_pct", 85.0)
     active_plans = db.query(BudgetPlan).filter(BudgetPlan.status.in_(["APPROVED", "REVISED", "SUBMITTED"])).all()
@@ -229,8 +192,8 @@ def run_full_alert_scan(db: Session) -> dict[str, Any]:
         "overdue_services": overdue_services,
         "upcoming_services": upcoming_services,
         "overdue_tickets": len(overdue_tkts),
-        "low_spares": low_spares,
-        "reorder_spares": reorder_spares,
+        "low_spares": 0,
+        "reorder_spares": 0,
         "replacement_candidates": repl_candidates,
         "pending_lifecycle_approvals": len(pending_disposals),
     }

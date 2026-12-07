@@ -10,7 +10,6 @@ from app.models.asset import Asset, AssetCategory, AuditLog
 from app.models.core import Location, User
 from app.models.operations import MaintenanceTicket
 from app.models.service_history import ServiceEvent
-from app.models.spare_parts import SparePart
 from app.schemas.dashboard import (
     ActivityTickerItem,
     DashboardCounters,
@@ -197,10 +196,6 @@ def get_network_monitor(
         if res["priority"] in {"CRITICAL", "HIGH"}:
             high_priority_repl += 1
 
-    low_stock_spares = sum(
-        1 for sp in db.query(SparePart).filter(SparePart.is_active.is_(True)).all() if sp.available_quantity <= sp.minimum_stock
-    )
-
     counters = DashboardCounters(
         total_assets=len(scoped_assets),
         working=sum(1 for a in scoped_assets if a.status == "WORKING"),
@@ -219,7 +214,7 @@ def get_network_monitor(
         missing_warranty_count=w_counts["MISSING"],
         high_priority_replacements=high_priority_repl,
         overdue_service_count=overdue_service_count,
-        low_stock_spare_parts=low_stock_spares,
+        low_stock_spare_parts=0,
     )
 
     # Recent activity ticker from real audit_logs

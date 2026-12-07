@@ -31,13 +31,11 @@ const REPORT_TYPES = [
   { id: "service_history", label: "10. Asset Service History Report" },
   { id: "inspection_schedules", label: "11. Inspection Schedules & Overdue Report" },
   { id: "lifecycle_disposal", label: "12. Lifecycle & Disposal Report" },
-  { id: "spare_parts_inventory", label: "13. Spare Parts Stock & Valuation" },
-  { id: "spare_parts_usage", label: "14. Spare Parts Usage & Transactions" },
-  { id: "maintenance_cost", label: "15. Maintenance Cost Breakdown" },
-  { id: "budget_forecast", label: "16. Budget Forecasts & Variance" },
-  { id: "replacement_candidates", label: "17. Replacement Candidates Report" },
-  { id: "expenditure_summary", label: "18. Purchase / Maint / Repl Expenditure" },
-  { id: "maintenance_downtime", label: "19. Maintenance Downtime Analysis" },
+  { id: "maintenance_cost", label: "13. Maintenance Cost Breakdown" },
+  { id: "budget_forecast", label: "14. Budget Forecasts & Variance" },
+  { id: "replacement_candidates", label: "15. Replacement Candidates Report" },
+  { id: "expenditure_summary", label: "16. Purchase / Maint / Repl Expenditure" },
+  { id: "maintenance_downtime", label: "17. Maintenance Downtime Analysis" },
 ];
 
 const STATUS_META: Record<string, { label: string; color: string }> = {

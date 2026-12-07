@@ -20,7 +20,6 @@ import { ReplacementPage } from "@/pages/ReplacementPage";
 import { ReportsPage } from "@/pages/ReportsPage";
 import { ServiceHistoryPage } from "@/pages/ServiceHistoryPage";
 import { SettingsPage } from "@/pages/SettingsPage";
-import { SparePartsPage } from "@/pages/SparePartsPage";
 import { UsersPage } from "@/pages/UsersPage";
 import type { RoleName } from "@/types";
 
@@ -75,7 +74,6 @@ export function App() {
                 <Route path="scanner" element={<QRScannerPage />} />
                 <Route path="movements" element={<MovementsPage />} />
                 <Route path="maintenance" element={<MaintenancePage />} />
-                <Route path="spare-parts" element={<SparePartsPage />} />
                 <Route path="inventory" element={<InventoryPage />} />
                 <Route path="budgets" element={<BudgetsPage />} />
                 <Route path="replacement" element={<ReplacementPage />} />

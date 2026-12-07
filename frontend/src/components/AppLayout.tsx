@@ -7,7 +7,6 @@ import {
   Bell,
   Box,
   ClipboardList,
-  Cog,
   GitBranch,
   LayoutDashboard,
   LogOut,
@@ -63,7 +62,6 @@ const NAV_GROUPS: NavGroup[] = [
       { label: "Lifecycle & Disposal", to: "/lifecycle", icon: GitBranch },
       { label: "Repairs & Issues", to: "/maintenance", icon: Wrench },
       { label: "Transfers", to: "/movements", icon: ArrowLeftRight },
-      { label: "Spare Parts", to: "/spare-parts", icon: Cog },
       { label: "Stock Room", to: "/inventory", icon: Activity },
     ],
   },
@@ -421,8 +419,6 @@ export function AppLayout() {
                               navigate(`/assets/${n.entity_id}`);
                             } else if (n.entity_type === "TICKET") {
                               navigate("/maintenance");
-                            } else if (n.entity_type === "SPARE_PART") {
-                              navigate("/spare-parts");
                             } else if (n.entity_type === "BUDGET") {
                               navigate("/budgets");
                             } else if (n.entity_type === "MOVEMENT") {

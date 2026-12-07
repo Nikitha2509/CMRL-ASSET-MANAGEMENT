@@ -138,13 +138,9 @@ def test_service_history_crud_attachments_and_exports(client: TestClient):
     assert client.delete(f"/api/service-history/{ev_id}", headers=admin_h).status_code == 200
 
 
-def test_ticket_update_creates_service_record_and_deducts_spares(client: TestClient):
+def test_ticket_update_creates_service_record(client: TestClient):
     admin_h = _login(client, "admin", "CmrlAdmin@2026")
     tech_h = _login(client, "tech", "CmrlTech@2026")
-
-    spares = client.get("/api/spare-parts", headers=tech_h).json()["items"]
-    nvme = next(s for s in spares if s["sku"] == "CMRL-SPR-STR-0002")
-    qty_before = nvme["quantity_on_hand"]
 
     tkt = client.post(
         "/api/tickets",
@@ -166,26 +162,21 @@ def test_ticket_update_creates_service_record_and_deducts_spares(client: TestCli
         json={
             "status": "RESOLVED",
             "repair_notes": "Replaced faulty NVMe SSD and restored OS image",
+            "spare_parts_used": "NVMe SSD 512GB (CMRL-SPR-STR-0002)",
             "labor_cost": 1000,
             "downtime_minutes": 90,
-            "parts_used": [{"spare_part_id": nvme["id"], "quantity": 1}],
         },
     )
     assert upd.status_code == 200, upd.text
     assert upd.json()["asset_status"] == "WORKING"
 
-    # Verify service event linked to ticket with auto parts + labor cost
+    # Verify service event linked to ticket with labor cost
     srv_list = client.get(f"/api/service-history?ticket_id={tid}", headers=tech_h).json()
     assert srv_list["total"] == 1
     srv = srv_list["items"][0]
     assert srv["ticket_number"] == tnum
-    assert float(srv["parts_cost"]) == float(nvme["unit_cost"])
-    assert float(srv["total_cost"]) == 1000.0 + float(nvme["unit_cost"])
-
-    # Verify spare stock deducted
-    spares_after = client.get("/api/spare-parts", headers=tech_h).json()["items"]
-    nvme_after = next(s for s in spares_after if s["id"] == nvme["id"])
-    assert nvme_after["quantity_on_hand"] == qty_before - 1
+    assert float(srv["labor_cost"]) == 1000.0
+    assert float(srv["total_cost"]) == 1000.0
 
 
 def test_warranty_configurable_alert_days_boundaries_and_deduplication(client: TestClient):
@@ -416,89 +407,11 @@ def test_lifecycle_transitions_approvals_disposal_guards_and_certificate(client:
     assert cert_pdf.content.startswith(b"%PDF")
 
 
-def test_spare_parts_operations_negative_stock_guard_and_alerts(client: TestClient):
-    store_h = _login(client, "store", "CmrlStore@2026")
+def test_spare_parts_routes_removed(client: TestClient):
     admin_h = _login(client, "admin", "CmrlAdmin@2026")
-
-    cats = client.get("/api/spare-parts/categories", headers=store_h).json()
-    sc_id = cats[0]["id"]
-
-    # Create new spare part with qty 3, min_stock 2, reorder 3
-    sp_res = client.post(
-        "/api/spare-parts",
-        headers=store_h,
-        json={
-            "name": "Test Redundant Fan Module",
-            "spare_category_id": sc_id,
-            "manufacturer": "Delta",
-            "part_number": "DLT-FAN-40MM",
-            "unit_of_measure": "PCS",
-            "unit_cost": 2500,
-            "quantity_on_hand": 3,
-            "minimum_stock": 2,
-            "reorder_quantity": 3,
-            "compatible_categories": ["SW"],
-        },
-    )
-    assert sp_res.status_code == 201, sp_res.text
-    sp = sp_res.json()
-    pid = sp["id"]
-
-    # Issue 5 -> blocked (negative stock guard)
-    neg = client.post(
-        f"/api/spare-parts/{pid}/operations",
-        headers=store_h,
-        json={"transaction_type": "ISSUE", "quantity": 5, "remarks": "Over-issue test"},
-    )
-    assert neg.status_code == 400
-
-    # Issue 1 -> available becomes 2 (<= minimum_stock=2 -> low-stock notification)
-    iss = client.post(
-        f"/api/spare-parts/{pid}/operations",
-        headers=store_h,
-        json={"transaction_type": "ISSUE", "quantity": 1, "remarks": "Issued 1 fan"},
-    )
-    assert iss.status_code == 200
-    assert iss.json()["quantity_after"] == 2
-
-    # Return 2 -> on-hand becomes 4
-    ret = client.post(
-        f"/api/spare-parts/{pid}/operations",
-        headers=store_h,
-        json={"transaction_type": "RETURN", "quantity": 2, "remarks": "Returned unused fans"},
-    )
-    assert ret.status_code == 200
-    assert ret.json()["quantity_after"] == 4
-
-    # Adjustment -10 -> blocked (negative stock guard)
-    bad_adj = client.post(
-        f"/api/spare-parts/{pid}/operations",
-        headers=store_h,
-        json={"transaction_type": "ADJUSTMENT", "quantity": -10, "remarks": "Bad audit"},
-    )
-    assert bad_adj.status_code == 400
-
-    # Store keeper SCRAP requires admin approval
-    scrap_req = client.post(
-        f"/api/spare-parts/{pid}/operations",
-        headers=store_h,
-        json={"transaction_type": "SCRAP", "quantity": 1, "remarks": "Damaged in bin"},
-    )
-    assert scrap_req.status_code == 200
-    assert scrap_req.json()["approval_status"] == "PENDING"
-
-    # Admin approves scrap -> quantity becomes 3
-    app_scrap = client.post(
-        f"/api/spare-parts/transactions/{scrap_req.json()['id']}/decision",
-        headers=admin_h,
-        json={"action": "APPROVE"},
-    )
-    assert app_scrap.status_code == 200
-    assert app_scrap.json()["quantity_after"] == 3
-
-    # Verify low-stock notification was created
-    notifs = client.get("/api/notifications", headers=admin_h).json()["items"]
-    assert any(n["entity_id"] == sp["sku"] and n["notification_type"] == "LOW_STOCK" for n in notifs)
+    assert client.get("/api/spare-parts", headers=admin_h).status_code == 404
+    assert client.get("/api/spare-parts/categories", headers=admin_h).status_code == 404
+    assert client.get("/api/reports/preview?report_type=spare_parts_inventory", headers=admin_h).status_code == 400
 
 
 def test_budget_forecasting_and_replacement_analysis(client: TestClient):
@@ -598,8 +511,6 @@ def test_budget_forecasting_and_replacement_analysis(client: TestClient):
         "service_history",
         "inspection_schedules",
         "lifecycle_disposal",
-        "spare_parts_inventory",
-        "spare_parts_usage",
         "maintenance_cost",
         "budget_forecast",
         "replacement_candidates",
@@ -612,7 +523,6 @@ def test_budget_forecasting_and_replacement_analysis(client: TestClient):
     for url in [
         "/api/budgets/export?format=xlsx",
         "/api/replacement/export?format=pdf",
-        "/api/spare-parts/export?format=csv",
         "/api/lifecycle/export?format=pdf",
     ]:
         r = client.get(url, headers=viewer_h)

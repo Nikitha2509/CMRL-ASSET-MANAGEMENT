@@ -11,7 +11,6 @@ from app.models.budget import BudgetPlan
 from app.models.core import Location, User
 from app.models.operations import AssetMovement, MaintenanceTicket
 from app.models.service_history import ServiceEvent
-from app.models.spare_parts import SparePart, SpareStockTransaction
 from app.schemas.dashboard import AnalyticsResponse
 from app.services.budget import compute_budget_actuals_and_forecast
 from app.services.export_service import export_csv_bytes, export_excel_bytes, export_pdf_bytes
@@ -33,8 +32,6 @@ REPORT_DEFINITIONS = {
     "service_history": "Asset Service History Report",
     "inspection_schedules": "Scheduled & Overdue Inspections Report",
     "lifecycle_disposal": "Asset Lifecycle & Disposal Report",
-    "spare_parts_inventory": "Spare Parts Stock & Valuation Report",
-    "spare_parts_usage": "Spare Parts Usage & Transactions Report",
     "maintenance_cost": "Maintenance Cost Breakdown Report",
     "budget_forecast": "Budget Forecast & Variance Report",
     "replacement_candidates": "Replacement Candidates & Priority Report",
@@ -280,45 +277,6 @@ def _build_report_dataset(
                 a.disposal_method or "-", a.final_disposition_ref or "-",
             ]
             for a in assets
-        ]
-        return title, headers, rows
-
-    if report_type == "spare_parts_inventory":
-        parts = db.query(SparePart).options(joinedload(SparePart.category), joinedload(SparePart.location)).filter(SparePart.is_active.is_(True)).order_by(SparePart.sku.asc()).all()
-        if location_id:
-            parts = [p for p in parts if p.location_id == location_id]
-        headers = ["SKU", "Name", "Category", "Part No", "On Hand", "Reserved", "Available", "Min Stock", "Unit Cost (INR)", "Valuation (INR)"]
-        rows = [
-            [
-                p.sku, p.name, p.category.name if p.category else "", p.part_number,
-                p.quantity_on_hand, p.reserved_quantity, p.available_quantity, p.minimum_stock,
-                str(p.unit_cost), str(round(p.quantity_on_hand * float(p.unit_cost or 0), 2)),
-            ]
-            for p in parts
-        ]
-        return title, headers, rows
-
-    if report_type == "spare_parts_usage":
-        txq = db.query(SpareStockTransaction).options(
-            joinedload(SpareStockTransaction.spare_part),
-            joinedload(SpareStockTransaction.asset),
-            joinedload(SpareStockTransaction.ticket),
-            joinedload(SpareStockTransaction.performer),
-        )
-        if date_from:
-            txq = txq.filter(SpareStockTransaction.created_at >= datetime.combine(date_from, datetime.min.time(), tzinfo=timezone.utc))
-        if date_to:
-            txq = txq.filter(SpareStockTransaction.created_at <= datetime.combine(date_to, datetime.max.time(), tzinfo=timezone.utc))
-        txns = txq.order_by(SpareStockTransaction.created_at.desc()).all()
-        headers = ["Txn No", "SKU", "Part Name", "Type", "Qty", "Total Cost (INR)", "Asset ID", "Ticket", "Actor", "Date"]
-        rows = [
-            [
-                t.transaction_number, t.spare_part.sku if t.spare_part else "", t.spare_part.name if t.spare_part else "",
-                t.transaction_type, t.quantity, str(t.total_cost),
-                t.asset.asset_id if t.asset else "-", t.ticket.ticket_number if t.ticket else "-",
-                t.performer.full_name if t.performer else "System", t.created_at.strftime("%Y-%m-%d %H:%M"),
-            ]
-            for t in txns
         ]
         return title, headers, rows
 
